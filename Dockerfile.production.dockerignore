@@ -1,0 +1,25 @@
+# Explicit build inputs only. Never copy a checkout or environment file wholesale.
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!tsconfig.base.json
+!configs/business_config.json
+!apps/*/package.json
+!apps/*/tsconfig*.json
+!apps/api/tsup.config.ts
+!apps/api/src/**/*.ts
+!apps/web/index.html
+!apps/web/vite.config.ts
+!apps/web/postcss.config.js
+!apps/web/src/**/*.ts
+!apps/web/src/**/*.tsx
+!apps/web/src/**/*.css
+!packages/*/package.json
+!packages/*/tsconfig.json
+!packages/*/src/**/*.ts
+!packages/db/drizzle.config.ts
+!packages/db/drizzle/*.sql
+!packages/db/drizzle/meta/*.json
+!packages/db/scripts/migrate.mjs
+!deploy/Caddyfile

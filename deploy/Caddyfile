@@ -1,0 +1,28 @@
+{
+	admin off
+	persist_config off
+	servers {
+		# Only the host TLS terminator may connect to this loopback-published listener.
+		trusted_proxies static private_ranges
+		client_ip_headers X-Real-IP
+	}
+}
+
+:8080 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+	}
+	handle_path /api/* {
+		reverse_proxy api:4000 {
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

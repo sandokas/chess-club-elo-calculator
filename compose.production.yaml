@@ -1,0 +1,51 @@
+name: chess-club-production
+
+x-service: &service
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+x-build: &build
+  context: .
+  dockerfile: Dockerfile.production
+
+services:
+  migrate:
+    <<: *service
+    build:
+      <<: *build
+      target: migrate
+    environment:
+      DATABASE_URL: &database ${DATABASE_URL:?provide a private PostgreSQL URL}
+
+  api:
+    <<: *service
+    build:
+      <<: *build
+      target: api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: *database
+      WEB_BASE_URL: &origin https://${PUBLIC_HOST:?provide a DNS hostname}
+      ALLOWED_ORIGINS: *origin
+      OAUTH_REDIRECT_URL: https://${PUBLIC_HOST}/api/auth/google/callback
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:?provide the production OAuth client ID}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?provide the production OAuth secret}
+      SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET:?provide a random session secret}
+      TRUST_PROXY: "true"
+
+  web:
+    <<: *service
+    build:
+      <<: *build
+      target: web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"

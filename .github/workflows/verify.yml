@@ -1,0 +1,63 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: chess_club_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-ci-password
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install dependencies
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+      - name: Audit dependencies
+        run: pnpm audit
+      - name: Check peer dependencies
+        run: pnpm -r peers check
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm build
+      - name: Test
+        run: pnpm test
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:local-ci-password@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/chess_club_test
+          SESSION_COOKIE_SECRET: local-ci-session-secret-for-tests-only
+          GOOGLE_OAUTH_CLIENT_ID: local-ci-client-id
+          GOOGLE_OAUTH_CLIENT_SECRET: local-ci-client-secret
+          OAUTH_REDIRECT_URL: http://localhost:4000/auth/google/callback
+          API_HOST: 127.0.0.1
+          API_PORT: "4000"

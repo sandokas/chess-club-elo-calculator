@@ -1,14 +1,16 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 
 describe("auth rate limits", () => {
   let app: Awaited<ReturnType<typeof createApp>>;
 
   beforeAll(async () => {
+    vi.stubEnv("TRUST_PROXY", undefined);
     app = await createApp({ authRateLimits: { oauthMax: 1, sessionMax: 2 } });
   });
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await app.close();
   });
 
@@ -29,4 +31,21 @@ describe("auth rate limits", () => {
     expect((await app.inject("/auth/me")).statusCode).toBe(429);
     expect((await app.inject("/health")).statusCode).toBe(200);
   });
+});
+
+it("uses only the nearest forwarded address when one trusted proxy is enabled", async ({ onTestFinished }) => {
+  vi.stubEnv("TRUST_PROXY", "true");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const app = await createApp({ authRateLimits: { sessionMax: 1 } });
+  onTestFinished(() => app.close());
+
+  const request = (forwardedFor: string) => app.inject({
+    url: "/auth/me",
+    headers: { "x-forwarded-for": forwardedFor }
+  });
+  expect((await request("192.0.2.1")).statusCode).toBe(401);
+  expect((await request("192.0.2.2, 192.0.2.1")).statusCode).toBe(429);
+  expect((await request("192.0.2.2")).statusCode).toBe(401);
 });

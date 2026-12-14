@@ -12,9 +12,15 @@ A web application for chess club management with player ratings (Elo and Glicko-
 
 ## Quick Start
 
+These steps start the development stack. For a production deployment, follow
+the [production guide](deploy/PRODUCTION.md). It covers the separate runtime
+images, private PostgreSQL database and HTTPS proxy.
+
 ### Prerequisites
 
 - Docker and Docker Compose
+- For optional host-side commands, use Node.js 24.11 or newer in the 24 LTS
+  series and run `corepack enable pnpm` to use the version pinned in `package.json`.
 - A Google Cloud OAuth 2.0 Client ID (for authentication) — see [Auth setup](#auth-setup) below
 
 ### Running the Application

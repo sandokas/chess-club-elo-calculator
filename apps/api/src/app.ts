@@ -28,6 +28,7 @@ export type AppOptions = {
 export async function createApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const env = loadEnv();
   const app = Fastify({
+    trustProxy: env.TRUST_PROXY ? (_address, hop) => hop === 0 : false,
     logger: true
   });
 

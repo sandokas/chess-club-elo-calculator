@@ -1,0 +1,59 @@
+FROM node:24-alpine AS node-base
+RUN apk upgrade --no-cache
+WORKDIR /workspace
+ENV NODE_ENV=production
+
+FROM node-base AS manifests
+RUN corepack enable pnpm && chown node:node /workspace
+USER node
+COPY --chown=node:node pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY --chown=node:node apps/api/package.json apps/api/
+COPY --chown=node:node apps/web/package.json apps/web/
+COPY --chown=node:node packages/db/package.json packages/db/
+COPY --chown=node:node packages/config/package.json packages/config/
+
+FROM manifests AS dependencies
+ENV NODE_ENV=development
+RUN pnpm install --frozen-lockfile
+COPY --chown=node:node tsconfig.base.json ./
+
+FROM dependencies AS backend
+COPY --chown=node:node packages/ packages/
+COPY --chown=node:node configs/ configs/
+
+# Keep migration tooling out of the long-running API service.
+FROM backend AS migrate
+ENV NODE_ENV=production
+CMD ["pnpm", "--filter", "@chess-club/db", "db:migrate"]
+
+FROM backend AS api-build
+COPY --chown=node:node apps/api/ apps/api/
+RUN pnpm --filter @chess-club/api build
+
+FROM manifests AS production-deps
+RUN pnpm --filter @chess-club/api... install --prod --frozen-lockfile
+
+FROM node-base AS api
+COPY --from=production-deps /workspace/ ./
+COPY --from=api-build /workspace/apps/api/dist/ apps/api/dist/
+COPY --from=api-build /workspace/configs/ configs/
+USER node
+ENV API_HOST=0.0.0.0 API_PORT=4000
+EXPOSE ${API_PORT}
+HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --start-interval=2s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.API_PORT+'/health/db').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+CMD ["node", "apps/api/dist/server.js"]
+
+FROM dependencies AS web-build
+COPY --chown=node:node apps/web/ apps/web/
+RUN pnpm --filter @chess-club/web build
+
+FROM caddy:2-alpine AS web
+RUN apk upgrade --no-cache
+ENV XDG_DATA_HOME=/tmp/data XDG_CONFIG_HOME=/tmp/config
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=web-build /workspace/apps/web/dist/ /srv/
+USER 10001:10001
+EXPOSE 8080
+HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --start-interval=2s \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1

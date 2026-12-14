@@ -43,7 +43,7 @@ export function findRepoRoot(startDir: string = dirname(fileURLToPath(import.met
  */
 export function loadRepoEnv(filename: string = ".env"): string {
   const path = resolve(findRepoRoot(), filename);
-  loadDotenv({ path });
+  loadDotenv({ path, quiet: true });
   return path;
 }
 
@@ -74,6 +74,8 @@ const envSchema = z.object({
   }),
 
   // API
+  // Enable only when the API is private behind one trusted reverse proxy.
+  TRUST_PROXY: z.enum(["true", "false"]).default("false").transform(value => value === "true"),
   API_HOST: z.string(),
   API_PORT: z.string().transform((val) => parseInt(val, 10))
 });
