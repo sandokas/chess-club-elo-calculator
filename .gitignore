@@ -5,6 +5,7 @@ chessclub.db
 
 # Virtual environments
 .env/
+__pycache__/
 .vscode/
 
 chessclub.db-journal

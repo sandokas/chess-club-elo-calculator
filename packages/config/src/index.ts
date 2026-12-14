@@ -80,32 +80,13 @@ const envSchema = z.object({
   API_PORT: z.string().transform((val) => parseInt(val, 10))
 });
 
-const importEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  IMPORT_TARGET_DATABASE_URL: z.string().url(),
-  IMPORT_SQLITE_PATH: z.string().min(1),
-  IMPORT_INITIAL_ADMIN_EMAIL: z.string().email(),
-  IMPORT_INITIAL_ADMIN_NAME: z.string().min(1),
-  IMPORT_INITIAL_CLUB_NAME: z.string().min(1),
-  IMPORT_INITIAL_CLUB_SLUG: z
-    .string()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    .default("imported-chess-club"),
-  IMPORT_BUSINESS_CONFIG_PATH: z.string().min(1).optional()
-});
-
 export type AppEnv = z.infer<typeof envSchema>;
-export type ImportEnv = z.infer<typeof importEnvSchema>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   // SECRETS MANAGER HOOK: To integrate a secrets manager (e.g., HashiCorp Vault, AWS Secrets Manager),
   // fetch secrets here before calling envSchema.parse(). This is the single seam for secrets injection.
   // Current implementation reads from process.env directly.
   return envSchema.parse(source);
-}
-
-export function loadImportEnv(source: NodeJS.ProcessEnv = process.env): ImportEnv {
-  return importEnvSchema.parse(source);
 }
 
 // ---------------------------------------------------------------------------

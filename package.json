@@ -10,7 +10,6 @@
     "typecheck": "pnpm -r typecheck",
     "db:generate": "pnpm --filter @chess-club/db db:generate",
     "db:migrate": "pnpm --filter @chess-club/db db:migrate",
-    "import:sqlite": "pnpm --filter @chess-club/db import:sqlite",
     "docker:up": "docker compose up --build"
   },
   "devDependencies": {
