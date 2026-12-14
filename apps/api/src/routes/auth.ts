@@ -1,21 +1,28 @@
 import { type FastifyInstance } from "fastify";
+import rateLimit from "@fastify/rate-limit";
 import { loadEnv } from "@chess-club/config";
-import { clubMemberships, clubs } from "@chess-club/db";
-import { eq, sql } from "drizzle-orm";
 import { generatePKCE, getGoogleAuthUrl, exchangeCodeForTokens, findOrCreateUser } from "../lib/auth/oauth.js";
 import { createSession, loadSession, revokeSession, touchSession } from "../lib/auth/sessions.js";
 import { getCookieConfig } from "../lib/auth/cookies.js";
 
 const env = loadEnv();
 
+export type AuthRateLimits = {
+  sessionMax?: number;
+  oauthMax?: number;
+};
+
 /**
  * Register authentication routes
  */
-export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
-  // Cookie plugin registered globally in app.ts
+export async function registerAuthRoutes(app: FastifyInstance, limits: AuthRateLimits): Promise<void> {
+  // Per-IP, per-process limits run before session lookup. Each OAuth route
+  // gets its own bucket so starting a login cannot exhaust callback capacity.
+  await app.register(rateLimit, { max: limits.sessionMax ?? 120, timeWindow: "1 minute" });
+  const oauthOptions = { config: { rateLimit: { max: limits.oauthMax ?? 20 } } };
 
   // GET /auth/google/start - Start Google OAuth flow
-  app.get("/auth/google/start", async (request, reply) => {
+  app.get("/auth/google/start", oauthOptions, async (request, reply) => {
     const { codeVerifier, codeChallenge, state } = await generatePKCE();
 
     // Store PKCE verifier and state in short-lived cookies
@@ -40,7 +47,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // GET /auth/google/callback - Handle Google OAuth callback
-  app.get<{ Querystring: { code?: string; state?: string } }>("/auth/google/callback", async (request, reply) => {
+  app.get<{ Querystring: { code?: string; state?: string } }>("/auth/google/callback", oauthOptions, async (request, reply) => {
     const { code, state } = request.query;
 
     if (!code || !state) {
@@ -62,33 +69,6 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const googleUser = await exchangeCodeForTokens(code, codeVerifier);
       const db = app.db;
       const { userId, isNewUser } = await findOrCreateUser(db, googleUser);
-
-      // Bootstrap: promote user to owner of first club if BOOTSTRAP_OWNER_EMAIL matches.
-      // NOTE: count(*) is bigint in pg and node-postgres returns it as a string,
-      // so we cast to int via ::int to get a real number for comparison.
-      if (env.BOOTSTRAP_OWNER_EMAIL && googleUser.email === env.BOOTSTRAP_OWNER_EMAIL) {
-        const [membershipCount] = await db
-          .select({ count: sql<number>`count(*)::int` })
-          .from(clubMemberships)
-          .where(eq(clubMemberships.userId, userId));
-
-        if ((membershipCount?.count ?? 0) === 0) {
-          const [firstClub] = await db
-            .select({ id: clubs.id })
-            .from(clubs)
-            .orderBy(clubs.createdAt)
-            .limit(1);
-
-          if (firstClub) {
-            await db.insert(clubMemberships).values({
-              clubId: firstClub.id,
-              userId,
-              role: "owner"
-            });
-            console.log(`Bootstrapped: Promoted ${googleUser.email} to owner of club ${firstClub.id}`);
-          }
-        }
-      }
 
       // Create session
       const { token, expiresAt } = await createSession(db, userId);

@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { parseBody, parseQuery } from "../../src/lib/validate.js";
 import {
   createClubSchema,
   updateClubSchema,
@@ -13,6 +14,16 @@ import {
 } from "../../src/lib/schemas/index.js";
 
 describe("Zod schemas", () => {
+  it.each([["body", parseBody], ["query", parseQuery]] as const)("%s validation returns 400 with field paths", (_, parse) => {
+    expect(() => parse(createTournamentSchema, { name: "", totalRounds: 51 })).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        name: "ValidationError",
+        message: "name: name is required; totalRounds: totalRounds must be at most 50"
+      })
+    );
+  });
+
   describe("club schemas", () => {
     it("validates create club input", () => {
       const input = {
@@ -71,6 +82,12 @@ describe("Zod schemas", () => {
       const input = { playerId: "550e8400-e29b-41d4-a716-446655440000" };
       const result = addPlayerToTournamentSchema.parse(input);
       expect(result).toEqual(input);
+    });
+
+    it("keeps accepting legacy UUID-shaped IDs while rejecting malformed ones", () => {
+      const input = { playerId: "11111111-1111-1111-1111-111111111111" };
+      expect(addPlayerToTournamentSchema.parse(input)).toEqual(input);
+      expect(addPlayerToTournamentSchema.safeParse({ playerId: "bad-id" }).success).toBe(false);
     });
 
     it("validates create player in tournament input", () => {

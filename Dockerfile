@@ -1,4 +1,4 @@
-FROM node:25-alpine
+FROM node:24-alpine
 
 # Host UID/GID for the in-container `node` user. Defaults to 1000, which is:
 #  - the UID/GID of the stock `node` user in node:*-alpine images,
@@ -28,8 +28,8 @@ RUN apk add --no-cache libc6-compat \
       && adduser -u "$UID" -G node -s /bin/sh -D node; \
     fi
 
-# pnpm globally.
-RUN npm install -g pnpm@11.0.8
+# Corepack resolves the pinned pnpm version and hash from package.json.
+RUN corepack enable pnpm
 
 WORKDIR /workspace
 
@@ -48,9 +48,8 @@ RUN mkdir -p \
 
 USER node
 
-# Install dependencies at IMAGE BUILD TIME, not at container start. We copy
-# only the package manifests + lockfile first so this layer is cached unless
-# dependencies actually change. Container start is then instant.
+# Prime the dependency volumes and the node user's Corepack cache at build time.
+# Compose rechecks the install at startup to reconcile existing volumes.
 COPY --chown=node:node pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY --chown=node:node apps/api/package.json apps/api/
 COPY --chown=node:node apps/web/package.json apps/web/
@@ -58,6 +57,14 @@ COPY --chown=node:node packages/db/package.json packages/db/
 COPY --chown=node:node packages/config/package.json packages/config/
 
 RUN pnpm install --frozen-lockfile
+
+# Compose selects the service port and readiness path for this shared image.
+ARG SERVICE_PORT=4000
+ARG HEALTH_PATH=/health/db
+ENV HEALTH_URL=http://127.0.0.1:${SERVICE_PORT}${HEALTH_PATH}
+EXPOSE ${SERVICE_PORT}
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
+  CMD ["node", "-e", "fetch(process.env.HEALTH_URL).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 # Source code is mounted at runtime via the bind mount in docker-compose.yml.
 # node_modules dirs are masked by anonymous volumes so the bind mount cannot

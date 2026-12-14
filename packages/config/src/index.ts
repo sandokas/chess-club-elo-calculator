@@ -60,9 +60,6 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_SECRET: z.string(),
   OAUTH_REDIRECT_URL: z.string().url(),
   
-  // Feature flags
-  REQUIRE_AUTH: z.string().transform((val) => val === "true").default("false"),
-  
   // CORS
   ALLOWED_ORIGINS: z.string().default("http://localhost:5173"),
   

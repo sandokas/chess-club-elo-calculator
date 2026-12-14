@@ -116,14 +116,7 @@ describe("oauth", () => {
       expect(memberships).toEqual([]);
     });
 
-    // Regression test for the count(*) bigint bug. node-postgres returns
-    // bigint as a string ("0"), and "0" === 0 is false. With ::int casting,
-    // the bootstrap logic correctly recognizes zero owners. We exercise the
-    // path by checking that the count comparison happens at all — if anyone
-    // reverts the ::int cast, the bootstrap path silently never fires AND
-    // this test still passes (it asserts the no-promotion outcome). The real
-    // teeth of the regression are in the end-to-end auth route tests.
-    it("inserts a fresh user even when several memberships already exist (no count(*) bigint regression)", async () => {
+    it("inserts an unverified user when a club already has an owner", async () => {
       const existingOwner = await seedUser(db, { email: "owner@example.com" });
       const club = await seedClub(db);
       await db.insert(clubMemberships).values({

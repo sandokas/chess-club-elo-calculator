@@ -120,38 +120,23 @@ export async function findOrCreateUser(db: Db, googleUser: GoogleUserInfo): Prom
       email: googleUser.email
     });
 
+    // Bootstrap only on first sign-in. Serialize the owner check with other
+    // membership writes, including concurrent sign-ins with different casing.
+    if (
+      env.BOOTSTRAP_OWNER_EMAIL &&
+      googleUser.email_verified === true &&
+      googleUser.email.toLowerCase() === env.BOOTSTRAP_OWNER_EMAIL.toLowerCase()
+    ) {
+      await tx.execute(sql`LOCK TABLE ${clubMemberships} IN SHARE ROW EXCLUSIVE MODE`);
+      await tx.execute(sql`
+        INSERT INTO ${clubMemberships} (club_id, user_id, role)
+        SELECT id, ${newUserId}, 'owner' FROM clubs
+        WHERE NOT EXISTS (SELECT 1 FROM ${clubMemberships} WHERE role = 'owner')
+      `);
+    }
+
     return newUserId;
   });
 
-  // Bootstrap owner promotion (idempotent; runs outside the user-creation tx)
-  if (env.BOOTSTRAP_OWNER_EMAIL && env.BOOTSTRAP_OWNER_EMAIL.toLowerCase() === googleUser.email.toLowerCase()) {
-    await promoteToOwnerOfAllClubs(userId, db);
-  }
-
   return { userId, isNewUser: true };
-}
-
-/**
- * Promote a user to owner of all existing clubs (bootstrap)
- */
-async function promoteToOwnerOfAllClubs(userId: string, db: Db): Promise<void> {
-  // Check if any owner exists for any club.
-  // NOTE: count(*) is bigint in pg → returned as a string by node-postgres,
-  // so we cast to int in SQL to get a real number back.
-  const [row] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(clubMemberships)
-    .where(eq(clubMemberships.role, "owner"));
-
-  const ownerCount = row?.count ?? 0;
-
-  if (ownerCount === 0) {
-    // INSERT ... SELECT ... ON CONFLICT is awkward in the Drizzle builder.
-    // Use db.execute(sql`...`) with a parameterized placeholder for userId.
-    await db.execute(
-      sql`INSERT INTO club_memberships (club_id, user_id, role)
-         SELECT id, ${userId}, 'owner' FROM clubs
-         ON CONFLICT (club_id, user_id) DO UPDATE SET role = 'owner'`
-    );
-  }
 }

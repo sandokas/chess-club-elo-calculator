@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsup src/server.ts --format esm --target node25 --out-dir dist --external @chess-club/config --external @chess-club/db",
+    "build": "tsup src/server.ts --format esm --target node24 --out-dir dist --external @chess-club/config --external @chess-club/db",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretest": "pnpm --filter @chess-club/db db:migrate:test",
@@ -16,20 +16,21 @@
     "@chess-club/db": "workspace:*",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^10.0.2",
+    "@fastify/rate-limit": "^10.3.0",
     "dotenv": "^16.4.7",
-    "drizzle-orm": "^0.38.4",
-    "fastify": "^5.1.0",
+    "drizzle-orm": "catalog:",
+    "fastify": "^5.12.9",
     "fastify-plugin": "^5.0.1",
     "google-auth-library": "^10.6.2",
     "pg": "^8.13.1",
-    "zod": "^3.25.76"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/pg": "^8.11.10",
-    "@vitest/coverage-v8": "4.1.5",
+    "@vitest/coverage-v8": "catalog:",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.5"
+    "vitest": "catalog:"
   }
 }

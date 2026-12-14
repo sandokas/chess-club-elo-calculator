@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { sessions, users } from "@chess-club/db";
+import { clubMemberships, sessions, users } from "@chess-club/db";
 import { hashSessionToken } from "../../src/lib/auth/cookies.js";
 import { createTestApp, type TestApp } from "../helpers/app.js";
-import { seedAuthenticatedOwner } from "../helpers/seed.js";
+import { seedAuthenticatedOwner, seedClub } from "../helpers/seed.js";
 
 // ---------------------------------------------------------------------------
 // Mock `google-auth-library` at the module boundary.
@@ -18,6 +18,13 @@ import { seedAuthenticatedOwner } from "../helpers/seed.js";
 // modules. `vi.hoisted` co-hoists these refs so they're alive at the moment
 // `oauth.ts` does `new OAuth2Client(...)` at module-load time.
 // ---------------------------------------------------------------------------
+// The OAuth module reads configuration once at import time.
+const bootstrapEmail = vi.hoisted(() => {
+  const email = "bootstrap@example.com";
+  vi.stubEnv("BOOTSTRAP_OWNER_EMAIL", email);
+  return email;
+});
+
 const { mockGetToken, mockVerifyIdToken, mockGenerateAuthUrl } = vi.hoisted(() => ({
   mockGetToken: vi.fn(),
   mockVerifyIdToken: vi.fn(),
@@ -41,6 +48,7 @@ describe("auth routes", () => {
   });
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await testApp.app.close();
   });
 
@@ -87,6 +95,54 @@ describe("auth routes", () => {
 
       expect(res.statusCode).toBe(302);
       expect(res.headers.location).toMatch(/\/login\?error=invalid_state$/);
+    });
+
+    async function signIn(email: string, verified = true) {
+      mockGetToken.mockResolvedValue({ tokens: { id_token: "fake-id-token" } });
+      mockVerifyIdToken.mockResolvedValue({
+        getPayload: () => ({ sub: "bootstrap-sub", email, name: "Bootstrap", email_verified: verified })
+      });
+      const res = await testApp.app.inject({
+        method: "GET",
+        url: "/auth/google/callback?code=abc&state=s",
+        cookies: { oauth_state: "s", oauth_code_verifier: "v" }
+      });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).not.toContain("error=");
+      expect(res.cookies.some((cookie) => cookie.name === "sid")).toBe(true);
+    }
+
+    it("bootstraps every ownerless club on the verified owner's first sign-in only", async () => {
+      const first = await seedClub(testApp.db);
+      const second = await seedClub(testApp.db);
+      await signIn(bootstrapEmail.toUpperCase());
+      const [user] = await testApp.db.select().from(users);
+      const memberships = await testApp.db.select().from(clubMemberships);
+      expect(memberships).toHaveLength(2);
+      for (const club of [first, second]) {
+        expect(memberships).toContainEqual(
+          expect.objectContaining({ clubId: club.id, userId: user!.id, role: "owner" })
+        );
+      }
+
+      await testApp.db.delete(clubMemberships).where(eq(clubMemberships.userId, user!.id));
+      await signIn(bootstrapEmail);
+      expect(await testApp.db.select().from(clubMemberships)).toEqual([]);
+    });
+
+    it("does not bootstrap an unverified email", async () => {
+      await seedClub(testApp.db);
+      await signIn(bootstrapEmail, false);
+      expect(await testApp.db.select().from(clubMemberships)).toEqual([]);
+    });
+
+    it("skips bootstrap entirely when any club already has an owner", async () => {
+      await seedClub(testApp.db);
+      const { user, club } = await seedAuthenticatedOwner(testApp.db);
+      await signIn(bootstrapEmail);
+      expect(await testApp.db.select().from(clubMemberships)).toEqual([
+        expect.objectContaining({ clubId: club.id, userId: user.id, role: "owner" })
+      ]);
     });
 
     it("creates a session, sets the sid cookie, and redirects to /welcome for a new user", async () => {

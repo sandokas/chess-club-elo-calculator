@@ -4,7 +4,7 @@ A web application for chess club management with player ratings (Elo and Glicko-
 
 ## Tech Stack
 
-- **Backend**: Node.js 25+, TypeScript, Fastify
+- **Backend**: Node.js 24 LTS, TypeScript, Fastify
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui
 - **Database**: PostgreSQL with Drizzle ORM
 - **Package Manager**: pnpm (workspace monorepo)
@@ -43,7 +43,7 @@ The application will be available at:
 1. Create an OAuth 2.0 Client ID in [Google Cloud Console](https://console.cloud.google.com/apis/credentials) → "Web application"
 2. Add `http://localhost:5173/api/auth/google/callback` as an **Authorized redirect URI**
 3. Set `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `OAUTH_REDIRECT_URL=http://localhost:5173/api/auth/google/callback` in `.env`
-4. (Optional) Set `BOOTSTRAP_OWNER_EMAIL` to your Google account email — the first user with this email to log in is auto-promoted to owner of all existing clubs
+4. For initial setup only, set `BOOTSTRAP_OWNER_EMAIL` to a verified Google email. On that account's first sign-in, it receives ownership of all existing clubs only if no club has an owner. Clear the setting after setup and restart the API. Leave it blank to disable bootstrap.
 
 ### Development notes
 
@@ -82,7 +82,7 @@ pnpm db:migrate
 
 - `GET /health` - Health check
 - `GET /health/db` - Database health check
-- `GET /clubs` - List clubs (currently controlled by `REQUIRE_AUTH`; see `specs/spec-1-authenticated-club-access.md` for the planned authenticated-only behavior)
+- `GET /clubs` - List the signed-in user's clubs.
 - `GET /clubs/:clubId/players` - List players (with filtering, sorting, pagination)
 - `GET /clubs/:clubId/tournaments` - List tournaments
 - `GET /clubs/:clubId/leaderboard` - Club leaderboard

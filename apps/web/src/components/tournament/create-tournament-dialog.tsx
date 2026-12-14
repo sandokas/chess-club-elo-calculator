@@ -19,6 +19,8 @@ import { tournamentCreateSchema, type TournamentCreateInput } from "../../lib/sc
 import { getCurrentDateTime } from "../../lib/date-utils";
 import { useCreateTournament } from "../../lib/hooks/use-tournaments";
 
+const tournamentDefaults = tournamentCreateSchema.pick({ format: true, pairingMethod: true }).parse({});
+
 interface CreateTournamentDialogProps {
   clubId: string;
   open: boolean;
@@ -30,14 +32,13 @@ export function CreateTournamentDialog({ clubId, open, onOpenChange, onCreated }
   const { toast } = useToast();
   const createTournament = useCreateTournament(clubId);
 
-  const form = useForm<TournamentCreateInput>({
+  const form = useForm({
     resolver: zodResolver(tournamentCreateSchema),
     defaultValues: {
       name: "",
-      format: "swiss",
+      ...tournamentDefaults,
       startsOn: "",
       totalRounds: undefined,
-      pairingMethod: "seeded_by_rating",
     },
   });
 

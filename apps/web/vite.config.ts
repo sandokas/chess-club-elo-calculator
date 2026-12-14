@@ -4,8 +4,14 @@ import path from "path";
 
 const apiTarget = process.env.VITE_API_TARGET ?? "http://localhost:4000";
 
+// Keep native destructuring in both the production build and Vite's
+// development dependency optimizer. esbuild cannot lower it for every target.
+const esbuildOptions = { supported: { destructuring: true } };
+
 export default defineConfig({
   plugins: [react()],
+  esbuild: esbuildOptions,
+  optimizeDeps: { esbuildOptions },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

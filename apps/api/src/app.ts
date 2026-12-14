@@ -4,7 +4,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { ratingConfig, loadEnv } from "@chess-club/config";
 import { registerHealthRoutes, type HealthOptions } from "./routes/health.js";
 import { registerPlayerRoutes } from "./routes/players.js";
-import { registerAuthRoutes } from "./routes/auth.js";
+import { registerAuthRoutes, type AuthRateLimits } from "./routes/auth.js";
 import { registerInviteRoutes } from "./routes/invites.js";
 import { registerClubsRoutes } from "./routes/clubs.js";
 import { registerTournamentRoutes } from "./routes/tournaments.js";
@@ -19,6 +19,7 @@ import type { Db } from "@chess-club/db";
 import type pg from "pg";
 
 export type AppOptions = {
+  authRateLimits?: AuthRateLimits;
   databasePing?: () => Promise<void>;
   pool?: pg.Pool;
   db?: Db;
@@ -61,7 +62,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     databasePing: options.databasePing
   });
 
-  await registerAuthRoutes(app);
+  // Encapsulate the limiter so unrelated routes never consume the auth budget.
+  await app.register(registerAuthRoutes, options.authRateLimits ?? {});
 
   await registerInviteRoutes(app);
 

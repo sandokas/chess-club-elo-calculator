@@ -53,7 +53,7 @@ chess-club/
 - `lib/validate.ts` - Request body/query validation utilities
 
 **Plugins**: Fastify plugins in `src/plugins/`:
-- `plugins/auth.ts` - Authentication/authorization plugin with current `REQUIRE_AUTH` compatibility
+- `plugins/auth.ts` - Authentication and authorization plugin
 - `plugins/db.ts` - Database connection plugin
 
 **API Endpoints**:
@@ -190,12 +190,12 @@ chess-club/
 - Database: chess_club
 - User: chess_club
 
-**API**: Node 25-alpine
+**API**: Node 24-alpine
 - Port: 4000
 - Command: Migrate DB + start dev server
 - Depends on: postgres
 
-**Web**: Node 25-alpine
+**Web**: Node 24-alpine
 - Port: 5173
 - Command: Start dev server with Vite
 - Depends on: api

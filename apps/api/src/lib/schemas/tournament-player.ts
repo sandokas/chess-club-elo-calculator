@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const addPlayerToTournamentSchema = z.object({
-  playerId: z.string().uuid()
+  playerId: z.guid({ error: "Invalid uuid" })
 });
 
 export const createPlayerInTournamentSchema = z.object({

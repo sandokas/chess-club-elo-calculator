@@ -27,7 +27,7 @@ Players are separate from users. A player can exist without a login, and an admi
 
 ## Access Rules
 
-Current route behavior is partially gated by `REQUIRE_AUTH`, which is a known authorization gap. The intended access model is documented in `specs/spec-1-authenticated-club-access.md`: club-scoped resources require authentication, `GET /clubs` returns only the authenticated user's memberships, and role permissions are cumulative (`member < organizer < admin < owner`).
+The access model in `specs/spec-1-authenticated-club-access.md` requires authentication for club-scoped resources. `GET /clubs` returns only the authenticated user's memberships, and role permissions are cumulative (`member < organizer < admin < owner`).
 
 ## Rating Calculation
 

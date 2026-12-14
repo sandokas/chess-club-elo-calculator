@@ -1,0 +1,7 @@
+# The development image installs dependencies only.
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!apps/*/package.json
+!packages/*/package.json

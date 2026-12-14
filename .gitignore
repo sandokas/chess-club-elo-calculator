@@ -17,10 +17,8 @@ coverage/
 *.tsbuildinfo
 .pnpm-store/
 
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+*.local
+*-output.txt
 .env
 .env.development
 .env.production
