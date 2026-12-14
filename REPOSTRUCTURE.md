@@ -180,9 +180,6 @@ chess-club/
 - Elo K-factor thresholds and values
 - Rating defaults
 
-**Operational Config** (`configs/operational_config.json`):
-- Reserved operational settings
-
 ## Docker Services
 
 **Postgres**: PostgreSQL 18-alpine
