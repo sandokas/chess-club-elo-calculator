@@ -8,14 +8,13 @@ This document outlines operational rules and conventions for the Chess Club proj
 
 **Commands**:
 - `pnpm install` - Install dependencies
-- `pnpm dev` - Start development server
-- `pnpm build` - Build for production
-- `pnpm test` - Run tests
+- `pnpm build` - Build the workspace in isolation. Stop development Compose before building on the host to avoid disrupting mounted dependencies.
+- `pnpm test` - Run tests after [test database setup](TESTING.md#running-tests)
 - `pnpm typecheck` - Run TypeScript type checking
 
 **Monorepo Structure**: This is a pnpm workspace monorepo. Use `pnpm --filter <package>` for package-specific commands:
-- `pnpm --filter @chess-club/api dev`
-- `pnpm --filter @chess-club/web dev`
+- `pnpm --filter @chess-club/api typecheck`
+- `pnpm --filter @chess-club/web test`
 
 ## Running Services
 
@@ -32,7 +31,7 @@ This document outlines operational rules and conventions for the Chess Club proj
 - `api` - Node/TypeScript API on port 4000
 - `web` - React web app on port 5173
 
-**Why Docker Compose**: Ensures consistent environment, handles dependencies (postgres health checks), and matches production setup.
+Development Compose runs PostgreSQL locally and mounts the source tree. Production uses a separate [deployment guide](deploy/PRODUCTION.md) with built images and an external database.
 
 ## API Conventions
 

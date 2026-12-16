@@ -9,16 +9,7 @@ export type RatingProfile = {
   lastGameDate: string | null;
 };
 
-export type MatchInput = {
-  id: string | number;
-  whitePlayerId: string | number;
-  blackPlayerId: string | number | null;
-  result: number | null;
-  date: string;
-};
-
 export type MatchRatingAudit = {
-  matchId?: string | number;
   whiteEloBefore: number;
   whiteEloAfter: number;
   blackEloBefore: number | null;
@@ -129,7 +120,6 @@ export function applyRatedMatch(
       lastGameDate: matchDateStr
     },
     audit: {
-      matchId: '',
       whiteEloBefore: white.elo,
       whiteEloAfter,
       blackEloBefore: black.elo,
@@ -140,41 +130,4 @@ export function applyRatedMatch(
       blackGlickoAfter
     }
   };
-}
-
-export function recomputeRatings(
-  playerIds: Array<string | number>,
-  matches: MatchInput[],
-  config: RatingConfig = defaultRatingConfig
-): { profiles: Map<string | number, RatingProfile>; audits: MatchRatingAudit[] } {
-  const profiles = new Map<string | number, RatingProfile>();
-  for (const playerId of playerIds) {
-    profiles.set(playerId, defaultRatingProfile(config));
-  }
-
-  const audits: MatchRatingAudit[] = [];
-  const sortedMatches = [...matches].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
-
-  for (const match of sortedMatches) {
-    if (match.result === null) {
-      continue;
-    }
-    // Skip bye matches entirely (no opponent → no rating change).
-    if (match.blackPlayerId === null || match.blackPlayerId === undefined) {
-      continue;
-    }
-    const white = profiles.get(match.whitePlayerId);
-    const black = profiles.get(match.blackPlayerId);
-    if (!white || !black) {
-      throw new Error(`Match ${match.id} references an unknown player.`);
-    }
-    const applied = applyRatedMatch(white, black, match.result, new Date(match.date), config);
-    profiles.set(match.whitePlayerId, applied.white);
-    if (applied.black) {
-      profiles.set(match.blackPlayerId, applied.black);
-    }
-    audits.push({ ...applied.audit, matchId: match.id });
-  }
-
-  return { profiles, audits };
 }

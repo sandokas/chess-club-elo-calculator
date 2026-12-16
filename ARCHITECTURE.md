@@ -31,19 +31,19 @@ The access model in `specs/spec-1-authenticated-club-access.md` requires authent
 
 ## Rating Calculation
 
-Rating calculation logic is centralized in `apps/api/src/lib/ratings/` with Elo and Glicko-2 implementations. `applyRatedMatch` is the single source of truth for per-match updates; `recomputeRatings` performs a full rebuild from scratch.
+Rating calculation logic lives in `apps/api/src/lib/ratings/`. Result entry and full-club repair both use `applyRatedMatch` and lock the same club row before changing ratings.
 
 **Rating Updates**
 - When setting a match result: calculates new ratings using `applyRatedMatch` and stores "before" and "after" values in the match audit fields. Increments `games_played` and updates `last_game_date` for both players.
 - When undoing a match result (setting to null): reverts player ratings to stored "before" values from that match, decrements `games_played`, and restores `last_game_date` to the next-most-recent real match. No recomputation of subsequent matches.
 - Only the player's LAST game can be updated - prevents updating earlier games without rewinding game by game.
 - Only one tournament can be ongoing at a time for a club (status `draft` or `active`).
-- Nuclear option: full club recompute via `POST /clubs/:clubId/ratings/recompute` if the rating algorithm changes.
+- Admins can call `POST /clubs/:clubId/ratings/recompute` to replay completed games in date and match ID order. The transaction rebuilds player ratings, latest-game pointers and audit fields together. Players without rated games return to the workspace defaults or configured overrides.
 
 **Bye Matches (excluded from rating math)**
 Virtual matches for byes are stored with `black_player_id = NULL` and `result = 1`. They count for tournament standings (1 point) but are invisible to rating math:
 - `applyRatedMatch` short-circuits when `black === null` - no ELO/Glicko change, no `games_played` increment, no `last_game_date` update.
-- `recomputeRatings` and all rating queries filter `black_player_id IS NOT NULL`.
+- `recomputeClubRatings` excludes byes and clears stale audits for byes and unplayed games.
 - Consequence: a player returning after a long absence and getting a bye still has their full RD inflation applied on their next real game.
 
 **Match completion**
@@ -91,6 +91,9 @@ Local development is containerized with Docker Compose:
 - Web dev server
 
 Use `.env.example` as the starting point for local environment values.
+
+In [production](deploy/PRODUCTION.md), Caddy serves the built web app and proxies
+`/api/*` to the private API. The migration service and API use an external PostgreSQL database.
 
 ## Web Frontend Architecture
 

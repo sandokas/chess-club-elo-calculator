@@ -5,9 +5,9 @@ import {
   createClub,
   deleteClub,
   listClubsForUser,
-  recomputeClubRatings,
   updateClub
 } from "../services/clubs.js";
+import { recomputeClubRatings } from "../services/ratings.js";
 
 type ClubParams = {
   clubId: string;

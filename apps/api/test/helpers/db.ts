@@ -22,7 +22,19 @@ function schemaTableNames(): string[] {
  * We use `TRUNCATE ... RESTART IDENTITY CASCADE` so FK ordering and any
  * sequences are handled in one round-trip.
  */
-export async function truncateAll(pool: pg.Pool): Promise<void> {
-  const tables = schemaTableNames().join(", ");
-  await pool.query(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+export async function truncateAll(pool: pg.Pool, databaseName: string): Promise<void> {
+  const client = await pool.connect();
+  try {
+    const { rows } = await client.query<{ database_name: string }>(
+      "SELECT current_database() AS database_name"
+    );
+    if (rows[0]?.database_name !== databaseName) {
+      throw new Error(`Refusing to truncate tables outside ${databaseName}.`);
+    }
+
+    const tables = schemaTableNames().join(", ");
+    await client.query(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+  } finally {
+    client.release();
+  }
 }

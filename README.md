@@ -70,6 +70,8 @@ chess-club/
 
 ## Development Commands
 
+Before running tests, configure the [dedicated test database](TESTING.md#running-tests).
+
 ```bash
 # Type checking
 pnpm typecheck

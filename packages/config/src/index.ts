@@ -47,6 +47,46 @@ export function loadRepoEnv(filename: string = ".env"): string {
   return path;
 }
 
+const testDatabaseName = "chess_club_test";
+
+export function validateTestDatabaseUrl(databaseUrl: string | undefined): {
+  url: URL;
+  databaseName: string;
+} {
+  // Avoid including a connection string or a URL parser error in diagnostics.
+  const error = new Error(
+    `Set DATABASE_URL to a PostgreSQL URL for ${testDatabaseName} in the environment or .env.test.local. Use an explicit host and omit any query or fragment.`
+  );
+  if (!databaseUrl || /[\s?#]/.test(databaseUrl)) throw error;
+
+  const url = URL.parse(databaseUrl);
+  if (
+    !url ||
+    (url.protocol !== "postgres:" && url.protocol !== "postgresql:") ||
+    !/^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i.test(url.hostname) ||
+    url.pathname !== `/${testDatabaseName}`
+  ) {
+    throw error;
+  }
+  // The driver decodes credentials. Invalid escapes should fail here as well.
+  try {
+    decodeURIComponent(url.username);
+    decodeURIComponent(url.password);
+  } catch {
+    throw error;
+  }
+  return { url, databaseName: testDatabaseName };
+}
+
+export function loadTestDatabaseEnv() {
+  loadRepoEnv(".env.test.local");
+  // The shared .env may fill other settings after the test target is known.
+  const database = validateTestDatabaseUrl(process.env.DATABASE_URL);
+  process.env.DATABASE_URL = database.url.href;
+  loadRepoEnv();
+  return database;
+}
+
 const envSchema = z.object({
   // Environment
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -97,73 +137,48 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
 // site, import script, and library function MUST read from this module.
 // Hardcoding any of these values elsewhere is a bug.
 
-export type RatingConfig = {
-  minGamesForOfficial: number;
-  ratingSystem: "elo" | "glicko2" | "both";
-  defaultElo: number;
-  eloKThresholds: [number, number];
-  eloKValues: [number, number, number];
-  eloDecimals: number;
-  g2DefaultRating: number;
-  g2DefaultRd: number;
-  g2DefaultVol: number;
-  g2RdIncreasePerDay: number;
-};
+const businessConfig = z.object({
+  MIN_GAMES_FOR_OFFICIAL: z.number().int().nonnegative(),
+  RATING_SYSTEM: z.enum(["elo", "glicko2", "both"]),
+  DEFAULT_ELO: z.number(),
+  ELO_K_THRESHOLDS: z.tuple([z.number(), z.number()]),
+  ELO_K_VALUES: z.tuple([z.number(), z.number(), z.number()]),
+  ELO_DECIMALS: z.number().int().nonnegative(),
+  G2_DEFAULT_RATING: z.number(),
+  G2_DEFAULT_RD: z.number().positive(),
+  G2_DEFAULT_VOL: z.number().positive(),
+  G2_RD_INCREASE_PER_DAY: z.number().nonnegative()
+}).transform((values) => ({
+  minGamesForOfficial: values.MIN_GAMES_FOR_OFFICIAL,
+  ratingSystem: values.RATING_SYSTEM,
+  defaultElo: values.DEFAULT_ELO,
+  eloKThresholds: values.ELO_K_THRESHOLDS,
+  eloKValues: values.ELO_K_VALUES,
+  eloDecimals: values.ELO_DECIMALS,
+  g2DefaultRating: values.G2_DEFAULT_RATING,
+  g2DefaultRd: values.G2_DEFAULT_RD,
+  g2DefaultVol: values.G2_DEFAULT_VOL,
+  g2RdIncreasePerDay: values.G2_RD_INCREASE_PER_DAY
+}));
 
-export const defaultRatingConfig: RatingConfig = {
-  minGamesForOfficial: 10,
-  ratingSystem: "both",
-  defaultElo: 1000,
-  eloKThresholds: [20, 50],
-  eloKValues: [40, 20, 10],
-  eloDecimals: 2,
-  g2DefaultRating: 1000,
-  g2DefaultRd: 350,
-  g2DefaultVol: 0.06,
-  g2RdIncreasePerDay: 12
-};
+export type RatingConfig = z.infer<typeof businessConfig>;
 
-/**
- * Load a RatingConfig from a JSON file (typically `configs/business_config.json`).
- * Returns `defaultRatingConfig` if the file is missing or unreadable.
- */
+// pnpm runs package scripts from the package directory. Resolve the checked-in
+// defaults once from the workspace, including when running the bundled API.
+const defaultsPath = resolve(findRepoRoot(), "configs/business_config.json");
+const businessDefaults = JSON.parse(readFileSync(defaultsPath, "utf8"));
+export const defaultRatingConfig = businessConfig.parse(businessDefaults);
+
+/** Optional override files inherit omitted fields from the workspace defaults. */
 export function loadRatingConfig(path: string): RatingConfig {
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    return {
-      ...defaultRatingConfig,
-      minGamesForOfficial: Number(parsed.MIN_GAMES_FOR_OFFICIAL ?? defaultRatingConfig.minGamesForOfficial),
-      ratingSystem: (parsed.RATING_SYSTEM as RatingConfig["ratingSystem"]) ?? defaultRatingConfig.ratingSystem,
-      defaultElo: Number(parsed.DEFAULT_ELO ?? defaultRatingConfig.defaultElo),
-      eloKThresholds: (parsed.ELO_K_THRESHOLDS as [number, number]) ?? defaultRatingConfig.eloKThresholds,
-      eloKValues: (parsed.ELO_K_VALUES as [number, number, number]) ?? defaultRatingConfig.eloKValues,
-      eloDecimals: Number(parsed.ELO_DECIMALS ?? defaultRatingConfig.eloDecimals),
-      g2DefaultRating: Number(parsed.G2_DEFAULT_RATING ?? defaultRatingConfig.g2DefaultRating),
-      g2DefaultRd: Number(parsed.G2_DEFAULT_RD ?? defaultRatingConfig.g2DefaultRd),
-      g2DefaultVol: Number(parsed.G2_DEFAULT_VOL ?? defaultRatingConfig.g2DefaultVol),
-      g2RdIncreasePerDay: Number(parsed.G2_RD_INCREASE_PER_DAY ?? defaultRatingConfig.g2RdIncreasePerDay)
-    };
+    const overrides = JSON.parse(readFileSync(path, "utf8"));
+    return businessConfig.parse({ ...businessDefaults, ...overrides });
   } catch {
     return defaultRatingConfig;
   }
 }
 
-/**
- * Resolve the business config path: honor BUSINESS_CONFIG_PATH env var, otherwise
- * fall back to `configs/business_config.json` relative to the current working
- * directory.
- */
-function resolveBusinessConfigPath(): string {
-  const fromEnv = process.env.BUSINESS_CONFIG_PATH;
-  if (fromEnv && fromEnv.length > 0) {
-    return resolve(fromEnv);
-  }
-  return resolve(process.cwd(), "configs/business_config.json");
-}
-
-/**
- * Process-wide singleton rating config. Initialized once at module load from
- * `configs/business_config.json`. All API code paths and helpers should import
- * THIS, not `defaultRatingConfig` directly, so that JSON edits take effect.
- */
-export const ratingConfig: RatingConfig = loadRatingConfig(resolveBusinessConfigPath());
+export const ratingConfig = process.env.BUSINESS_CONFIG_PATH
+  ? loadRatingConfig(resolve(process.env.BUSINESS_CONFIG_PATH))
+  : defaultRatingConfig;

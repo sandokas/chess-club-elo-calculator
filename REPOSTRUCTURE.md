@@ -14,7 +14,10 @@ chess-club/
 │   └── db/                  # Database schema and migrations
 ├── configs/                 # Business and operational configs
 ├── specs/                   # Spec Driven Development plans
-├── docker-compose.yml       # Docker services orchestration
+├── docker-compose.yml       # Local development services
+├── compose.production.yaml  # Production services
+├── Dockerfile.production    # Production image targets
+├── deploy/                  # Caddy configuration and production guide
 ├── pnpm-workspace.yaml       # pnpm workspace configuration
 ├── ARCHITECTURE.md          # Architecture documentation
 ├── OPERATIONS.md            # Development operations rules
@@ -180,12 +183,11 @@ chess-club/
 - Elo K-factor thresholds and values
 - Rating defaults
 
-## Docker Services
+## Development Docker Services
 
 **Postgres**: PostgreSQL 18-alpine
 - Port: 5432
-- Database: chess_club
-- User: chess_club
+- Database and user come from `POSTGRES_DB` and `POSTGRES_USER` in `.env`.
 
 **API**: Node 24-alpine
 - Port: 4000

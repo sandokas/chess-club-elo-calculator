@@ -2,7 +2,7 @@
 
 ## Implementation Status
 
-Partially implemented in June 2026.
+Updated December 2026.
 
 Implemented:
 
@@ -12,13 +12,13 @@ Implemented:
 - idempotent result submission and O(1) latest-result replacement/undo
 - latest-game detection across both player colors
 - regression coverage for incremental chaining and audit storage
+- transactional full-club repair with the same club lock as result entry, including missing rating rows, latest-game pointers and resets for players without rated games
 
 Still proposed:
 
 - bounded suffix replay for arbitrary historical corrections
-- transactional full-club recomputation and its remaining repair invariants
 
-## Context
+## Original context before implementation
 
 The application calculates Elo and Glicko-2 ratings when a match result is entered. The current live result path updates `player_ratings` and stores the players' pre-match values on `matches`, but it does not store the calculated post-match values. Player history therefore receives `NULL` for `eloAfter` and `glickoRatingAfter` and renders `N/A` even though the current player ratings have changed.
 

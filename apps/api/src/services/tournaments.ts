@@ -1,10 +1,19 @@
 import type { Db } from "@chess-club/db";
-import { eq, and, sql, isNull, isNotNull, or, asc, desc } from "drizzle-orm";
-import { clubs, players, playerRatings, tournaments, tournamentPlayers, matches, rounds } from "@chess-club/db";
+import { eq, and, sql, isNull, or, asc, desc } from "drizzle-orm";
+import { players, playerRatings, tournaments, tournamentPlayers, matches, rounds } from "@chess-club/db";
 import { ratingConfig } from "@chess-club/config";
 import { generateSwissPairings } from "../lib/swiss-pairing.js";
 import { applyRatedMatch, type RatingProfile } from "../lib/ratings/ratings.js";
 import { matchRatingAuditValues } from "../lib/ratings/audit.js";
+import {
+  isRatedMatch,
+  lockClubRatings,
+  matchInvolvesPlayer,
+  persistPlayerRating,
+  ratingMatchOrder,
+  relativeRatingMatch,
+  type DbTransaction
+} from "./ratings.js";
 
 export async function listTournaments(
   db: Db,
@@ -349,8 +358,6 @@ export async function updateMatchResult(
   return db.transaction((tx) => updateMatchResultInTransaction(tx, matchId, result));
 }
 
-type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
-
 async function updateMatchResultInTransaction(
   tx: DbTransaction,
   matchId: string,
@@ -365,9 +372,7 @@ async function updateMatchResultInTransaction(
     return null;
   }
 
-  // Serialize rating mutations within a club. Different clubs can still
-  // process results concurrently.
-  await tx.execute(sql`SELECT id FROM clubs WHERE id = ${matchIdentity[0].clubId} FOR UPDATE`);
+  await lockClubRatings(tx, matchIdentity[0].clubId);
 
   const matchResult = await tx.select({
     id: matches.id,
@@ -406,20 +411,19 @@ async function updateMatchResultInTransaction(
     return { match: { id: match.id, result: match.result } };
   }
 
-  const lastGameCheckResult = await tx.execute(sql`
-    SELECT
-      (SELECT COUNT(*) FROM matches
-       WHERE (white_player_id = ${match.whitePlayerId} OR black_player_id = ${match.whitePlayerId})
-       AND result IS NOT NULL AND black_player_id IS NOT NULL
-       AND (played_on > ${match.playedOn} OR (played_on = ${match.playedOn} AND id > ${matchId}))) AS "whiteGamesAfter",
-      (SELECT COUNT(*) FROM matches
-       WHERE (white_player_id = ${match.blackPlayerId} OR black_player_id = ${match.blackPlayerId})
-       AND result IS NOT NULL AND black_player_id IS NOT NULL
-       AND (played_on > ${match.playedOn} OR (played_on = ${match.playedOn} AND id > ${matchId}))) AS "blackGamesAfter"
-  `);
-
-  const lastGameCheck = lastGameCheckResult.rows[0] as any;
-  if (Number(lastGameCheck.whiteGamesAfter) > 0 || Number(lastGameCheck.blackGamesAfter) > 0) {
+  const laterRatedMatch = await tx.select({ id: matches.id })
+    .from(matches)
+    .where(and(
+      eq(matches.clubId, match.clubId),
+      isRatedMatch,
+      relativeRatingMatch("after", match),
+      or(
+        matchInvolvesPlayer(match.whitePlayerId),
+        match.blackPlayerId ? matchInvolvesPlayer(match.blackPlayerId) : undefined
+      )
+    ))
+    .limit(1);
+  if (laterRatedMatch.length > 0) {
     return { error: "ValidationError", message: "Can only update a player's last game. To update earlier games, rewind game by game." };
   }
 
@@ -519,13 +523,12 @@ async function updateMatchResultInTransaction(
     const previous = await tx.select({ id: matches.id })
       .from(matches)
       .where(and(
-        or(eq(matches.whitePlayerId, playerId), eq(matches.blackPlayerId, playerId)),
-        isNotNull(matches.result),
-        isNotNull(matches.blackPlayerId),
-        sql`${matches.id} <> ${matchId}`,
-        sql`(${matches.playedOn} < ${match.playedOn} OR (${matches.playedOn} = ${match.playedOn} AND ${matches.id} < ${matchId}))`
+        matchInvolvesPlayer(playerId),
+        eq(matches.clubId, match.clubId),
+        isRatedMatch,
+        relativeRatingMatch("before", match)
       ))
-      .orderBy(desc(matches.playedOn), desc(matches.id))
+      .orderBy(...ratingMatchOrder.map((column) => desc(column)))
       .limit(1);
     return previous[0]?.id ?? null;
   };
@@ -538,27 +541,8 @@ async function updateMatchResultInTransaction(
       .set({ result: null, ...matchRatingAuditValues(null) })
       .where(eq(matches.id, matchId));
 
-    await tx.update(playerRatings).set({
-      elo: whiteInput.elo,
-      glickoRating: whiteInput.glicko.rating,
-      glickoRd: whiteInput.glicko.rd,
-      glickoVol: whiteInput.glicko.vol,
-      gamesPlayed: whiteInput.gamesPlayed,
-      lastGameDate: whiteInput.lastGameDate,
-      lastGameMatchId: whitePreviousMatchId,
-      updatedAt: new Date()
-    }).where(and(eq(playerRatings.playerId, match.whitePlayerId), eq(playerRatings.clubId, match.clubId)));
-
-    await tx.update(playerRatings).set({
-      elo: blackInput.elo,
-      glickoRating: blackInput.glicko.rating,
-      glickoRd: blackInput.glicko.rd,
-      glickoVol: blackInput.glicko.vol,
-      gamesPlayed: blackInput.gamesPlayed,
-      lastGameDate: blackInput.lastGameDate,
-      lastGameMatchId: blackPreviousMatchId,
-      updatedAt: new Date()
-    }).where(and(eq(playerRatings.playerId, match.blackPlayerId), eq(playerRatings.clubId, match.clubId)));
+    await persistPlayerRating(tx, match.clubId, match.whitePlayerId, whiteInput, whitePreviousMatchId);
+    await persistPlayerRating(tx, match.clubId, match.blackPlayerId, blackInput, blackPreviousMatchId);
 
     return { match: { id: match.id, result: null } };
   }
@@ -576,27 +560,8 @@ async function updateMatchResultInTransaction(
     throw new Error("Failed to update match result");
   }
 
-  await tx.update(playerRatings).set({
-    elo: applied.white.elo,
-    glickoRating: applied.white.glicko.rating,
-    glickoRd: applied.white.glicko.rd,
-    glickoVol: applied.white.glicko.vol,
-    gamesPlayed: applied.white.gamesPlayed,
-    lastGameDate: applied.white.lastGameDate,
-    lastGameMatchId: match.id,
-    updatedAt: new Date()
-  }).where(and(eq(playerRatings.playerId, match.whitePlayerId), eq(playerRatings.clubId, match.clubId)));
-
-  await tx.update(playerRatings).set({
-    elo: applied.black.elo,
-    glickoRating: applied.black.glicko.rating,
-    glickoRd: applied.black.glicko.rd,
-    glickoVol: applied.black.glicko.vol,
-    gamesPlayed: applied.black.gamesPlayed,
-    lastGameDate: applied.black.lastGameDate,
-    lastGameMatchId: match.id,
-    updatedAt: new Date()
-  }).where(and(eq(playerRatings.playerId, match.blackPlayerId), eq(playerRatings.clubId, match.clubId)));
+  await persistPlayerRating(tx, match.clubId, match.whitePlayerId, applied.white, match.id);
+  await persistPlayerRating(tx, match.clubId, match.blackPlayerId, applied.black, match.id);
 
   return { match: { id: updatedMatch.id, result: updatedMatch.result } };
 }

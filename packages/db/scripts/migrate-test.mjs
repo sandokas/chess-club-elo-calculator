@@ -4,24 +4,9 @@
 
 import { spawnSync } from "node:child_process";
 import pg from "pg";
-import { loadRepoEnv } from "@chess-club/config";
+import { loadTestDatabaseEnv } from "@chess-club/config";
 
-// Layered env loading: test-specific values first (win), .env as fallback.
-loadRepoEnv(".env.test.local");
-loadRepoEnv(".env");
-
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-  throw new Error(
-    "DATABASE_URL is not set. Create .env.test.local at the repo root (see .env.test.example)."
-  );
-}
-
-const url = new URL(databaseUrl);
-const dbName = url.pathname.replace(/^\//, "");
-if (!dbName) {
-  throw new Error(`DATABASE_URL has no database name: ${databaseUrl}`);
-}
+const { url, databaseName: dbName } = loadTestDatabaseEnv();
 
 // Connect to the cluster's admin DB to create the target DB if missing.
 const adminUrl = new URL(url.toString());
@@ -45,8 +30,6 @@ try {
   await admin.end();
 }
 
-// Hand off to drizzle-kit. It reads DATABASE_URL from process.env, which the
-// loadRepoEnv calls above already pointed at the test DB.
 const result = spawnSync("drizzle-kit", ["migrate"], {
   stdio: "inherit",
   shell: true

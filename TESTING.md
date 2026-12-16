@@ -17,14 +17,29 @@ If your code reads or writes the database, **your test runs against real Postgre
 
 ---
 
+## Migration verification
+
+The [Verify workflow](.github/workflows/verify.yml) runs [migration checks](packages/db/scripts/verify-migrations.sh) against a disposable PostgreSQL service. It checks that generation leaves the migration directory unchanged, compares a fresh schema with an upgrade from the previous journal entry, and checks that seeded records survive the upgrade. Keep the fixture compatible with the previous schema when adding migrations.
+
 ## Running tests
+
+For host-side tests, follow the [development setup](README.md#quick-start) and
+install dependencies with `pnpm install --frozen-lockfile`. On first use, copy
+`.env.test.example` to `.env.test.local` at the repository root. Match the
+PostgreSQL credentials in `.env` and keep the host as `localhost` and database
+as `chess_club_test`. An exported `DATABASE_URL` takes precedence over the file.
+Test migrations and the API suite require an explicit PostgreSQL URL for
+`chess_club_test` in one of those two places. Use a URL with a host and omit any
+query parameters or fragment. The root `.env` supplies other test settings
+after the database URL passes validation. The suite verifies the active
+database before truncating application tables.
 
 ```bash
 docker compose up -d postgres          # one-time per workstation
 pnpm --filter @chess-club/api test     # auto-bootstraps chess_club_test via the `pretest` hook
 ```
 
-`pnpm test` from a clean clone is expected to work. If it doesn't, that's a bug.
+Run `pnpm test` for the whole workspace.
 
 Run a single file:
 
@@ -36,7 +51,10 @@ pnpm --filter @chess-club/api exec vitest run test/routes/auth.test.ts
 
 ## Isolation: TRUNCATE between tests
 
-The global `beforeEach` in `apps/api/test/setup.ts` calls `truncateAll(adminPool)` which executes a single `TRUNCATE TABLE … RESTART IDENTITY CASCADE` over every table exported from `@chess-club/db`'s schema. Cost: ~30 ms per test.
+The global `beforeEach` in `apps/api/test/setup.ts` calls `truncateAll` with the
+validated database name. The helper confirms the database name on the same
+connection used to execute a single `TRUNCATE TABLE … RESTART IDENTITY CASCADE`
+over every table exported from `@chess-club/db`'s schema.
 
 ### Why TRUNCATE and not transactional rollback?
 

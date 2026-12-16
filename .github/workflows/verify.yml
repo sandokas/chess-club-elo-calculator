@@ -50,6 +50,11 @@ jobs:
         run: pnpm typecheck
       - name: Build
         run: pnpm build
+      - name: Verify database migrations
+        run: pnpm --filter @chess-club/db exec bash scripts/verify-migrations.sh
+        env:
+          MIGRATION_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MIGRATION_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
       - name: Test
         run: pnpm test
         env:
