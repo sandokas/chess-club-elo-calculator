@@ -1,6 +1,6 @@
 import { ratingConfig } from "@chess-club/config";
-import { clubs, matches, playerRatings, players, type Db } from "@chess-club/db";
-import { and, eq, isNotNull, not, or, sql } from "drizzle-orm";
+import { clubs, matches, playerRatings, players, rounds, type Db } from "@chess-club/db";
+import { and, desc, eq, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import { matchRatingAuditValues } from "../lib/ratings/audit.js";
 import { applyRatedMatch, defaultRatingProfile, type RatingProfile } from "../lib/ratings/ratings.js";
 
@@ -8,19 +8,27 @@ export type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export const isRatedMatch = and(isNotNull(matches.result), isNotNull(matches.blackPlayerId))!;
 
-export const ratingMatchOrder = [matches.playedOn, matches.id] as const;
+// Group same-day tournaments before comparing their round numbers. The null flag
+// puts unnumbered games last and COALESCE keeps row comparisons free of NULLs.
+export const ratingRoundJoin = eq(rounds.id, matches.roundId);
+const ratingMatchOrder = [
+  matches.playedOn, matches.tournamentId, isNull(rounds.number),
+  sql`coalesce(${rounds.number}, 0)`, matches.id
+];
+export const newestRatingFirst = ratingMatchOrder.map(column => desc(column));
 
 export function matchInvolvesPlayer(playerId: string) {
   return or(eq(matches.whitePlayerId, playerId), eq(matches.blackPlayerId, playerId));
 }
 
-export function relativeRatingMatch(
-  direction: "before" | "after",
-  match: { playedOn: string; id: string }
-) {
-  const columns = sql.join([...ratingMatchOrder], sql`, `);
+export function relativeRatingMatch(direction: "before" | "after", matchId: string) {
+  const columns = sql.join(ratingMatchOrder, sql`, `);
   const operator = direction === "before" ? sql`<` : sql`>`;
-  return sql`(${columns}) ${operator} (${match.playedOn}, ${match.id})`;
+  // Select the reference tuple by primary key using the same expressions as replay.
+  return sql`(${columns}) ${operator} (
+    SELECT ${columns} FROM ${matches} LEFT JOIN ${rounds} ON ${ratingRoundJoin}
+    WHERE ${matches.id} = ${matchId}
+  )`;
 }
 
 export async function lockClubRatings(tx: DbTransaction, clubId: string) {
@@ -73,6 +81,7 @@ export async function recomputeClubRatings(db: Db | DbTransaction, clubId: strin
       result: matches.result,
       playedOn: matches.playedOn
     }).from(matches)
+      .leftJoin(rounds, ratingRoundJoin)
       .where(and(eq(matches.clubId, clubId), isRatedMatch))
       .orderBy(...ratingMatchOrder);
 

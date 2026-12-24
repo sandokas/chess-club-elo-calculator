@@ -10,7 +10,8 @@ import {
   lockClubRatings,
   matchInvolvesPlayer,
   persistPlayerRating,
-  ratingMatchOrder,
+  newestRatingFirst,
+  ratingRoundJoin,
   relativeRatingMatch,
   type DbTransaction
 } from "./ratings.js";
@@ -414,10 +415,11 @@ async function updateMatchResultInTransaction(
 
   const laterRatedMatch = await tx.select({ id: matches.id })
     .from(matches)
+    .leftJoin(rounds, ratingRoundJoin)
     .where(and(
       eq(matches.clubId, match.clubId),
       isRatedMatch,
-      relativeRatingMatch("after", match),
+      relativeRatingMatch("after", match.id),
       or(
         matchInvolvesPlayer(match.whitePlayerId),
         match.blackPlayerId ? matchInvolvesPlayer(match.blackPlayerId) : undefined
@@ -523,13 +525,14 @@ async function updateMatchResultInTransaction(
   const previousMatchId = async (playerId: string) => {
     const previous = await tx.select({ id: matches.id })
       .from(matches)
+      .leftJoin(rounds, ratingRoundJoin)
       .where(and(
         matchInvolvesPlayer(playerId),
         eq(matches.clubId, match.clubId),
         isRatedMatch,
-        relativeRatingMatch("before", match)
+        relativeRatingMatch("before", match.id)
       ))
-      .orderBy(...ratingMatchOrder.map((column) => desc(column)))
+      .orderBy(...newestRatingFirst)
       .limit(1);
     return previous[0]?.id ?? null;
   };

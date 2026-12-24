@@ -1,8 +1,9 @@
 import { ratingConfig } from "@chess-club/config";
-import { matches, playerRatings } from "@chess-club/db";
+import { matches, playerRatings, rounds } from "@chess-club/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { matchRatingAuditValues } from "../src/lib/ratings/audit.js";
+import { getPlayerById } from "../src/services/players.js";
 import { recomputeClubRatings } from "../src/services/ratings.js";
 import { updateMatchResult } from "../src/services/tournaments.js";
 import { createTestApp, type TestApp } from "./helpers/app.js";
@@ -11,9 +12,82 @@ import { seedAuthenticatedOwner, seedClub, seedPlayer, seedTournament } from "./
 describe("full club rating repair", () => {
   let testApp: TestApp;
   const playedOn = "2026-06-20";
+  const legacyIds = [
+    "10000000-0000-4000-8000-000000000000",
+    "20000000-0000-4000-8000-000000000000",
+    "30000000-0000-4000-8000-000000000000"
+  ] as const;
+  const readAudits = (clubId: string) => testApp.db.select().from(matches)
+    .where(eq(matches.clubId, clubId)).orderBy(matches.id);
+  const readRatings = async (clubId: string) => (await testApp.db.select().from(playerRatings)
+    .where(eq(playerRatings.clubId, clubId)).orderBy(playerRatings.playerId))
+    .map(({ updatedAt, ...rating }) => rating);
 
   beforeAll(async () => { testApp = await createTestApp(); });
   afterAll(async () => { await testApp.app.close(); });
+
+  it("uses round order for legacy UUIDs across entry, replay, history, correction and undo", async () => {
+    const { db } = testApp;
+    const { club } = await seedAuthenticatedOwner(db);
+    const { id: tournamentId } = await seedTournament(db, { clubId: club.id, status: "active" });
+    const a = await seedPlayer(db, { clubId: club.id });
+    const b = await seedPlayer(db, { clubId: club.id });
+    const [one, two, three] = await db.insert(rounds)
+      .values([1, 2, 3].map(number => ({ tournamentId, number }))).returning();
+    const board = { clubId: club.id, tournamentId, playedOn, whitePlayerId: a.id, blackPlayerId: b.id };
+    const [last, middle, first] = await db.insert(matches).values([
+      { ...board, id: legacyIds[0], roundId: three!.id },
+      { ...board, id: legacyIds[1], roundId: two!.id,
+        whitePlayerId: b.id, blackPlayerId: a.id },
+      { ...board, id: legacyIds[2], roundId: one!.id }
+    ]).returning();
+    const record = async (id: string, result: number | null) => {
+      expect(await updateMatchResult(db, id, result)).toEqual({ match: { id, result } });
+    };
+    const history = async () => (await getPlayerById(db, a.id)).matches.map(m => m.id);
+
+    await record(first!.id, 1);
+    await record(middle!.id, 0.5);
+    const beforeLast = await readRatings(club.id);
+    await record(last!.id, 0);
+    expect(await updateMatchResult(db, first!.id, null)).toMatchObject({ error: "ValidationError" });
+    await record(last!.id, 1);
+    const expected = await readRatings(club.id);
+    const expectedAudits = await readAudits(club.id);
+    await recomputeClubRatings(db, club.id);
+    expect(await readAudits(club.id)).toEqual(expectedAudits);
+    expect(await readRatings(club.id)).toEqual(expected);
+    expect(await history()).toEqual([last!.id, middle!.id, first!.id]);
+    await record(last!.id, null);
+    expect(await readRatings(club.id)).toEqual(beforeLast);
+    expect(await history()).toEqual([middle!.id, first!.id]);
+  });
+
+  it("groups same-day tournaments and places unnumbered games last within their tournament", async () => {
+    const { db } = testApp;
+    const club = await seedClub(db, {});
+    const [early, late] = (await Promise.all([1, 2].map(() =>
+      seedTournament(db, { clubId: club.id, status: "active" })
+    ))).sort((a, b) => a.id.localeCompare(b.id));
+    const white = await seedPlayer(db, { clubId: club.id });
+    const black = await seedPlayer(db, { clubId: club.id });
+    const [round] = await db.insert(rounds).values({ tournamentId: early!.id, number: 2 }).returning();
+    const board = { clubId: club.id, playedOn, whitePlayerId: white.id, blackPlayerId: black.id };
+    const [other, unnumbered, numbered] = await db.insert(matches).values([
+      { ...board, tournamentId: late!.id, id: legacyIds[0] },
+      { ...board, tournamentId: early!.id, id: legacyIds[1] },
+      { ...board, tournamentId: early!.id, id: legacyIds[2], roundId: round!.id }
+    ]).returning();
+    for (const game of [numbered!, unnumbered!, other!]) {
+      expect(await updateMatchResult(db, game.id, 0.5)).toHaveProperty("match.id", game.id);
+    }
+    await recomputeClubRatings(db, club.id);
+    expect((await getPlayerById(db, white.id)).matches.map(m => m.id))
+      .toEqual([other!.id, unnumbered!.id, numbered!.id]);
+    expect(await updateMatchResult(db, other!.id, null)).toHaveProperty("match.result", null);
+    expect((await db.select().from(playerRatings)).map(r => r.lastGameMatchId))
+      .toEqual([unnumbered!.id, unnumbered!.id]);
+  });
 
   it("restores incremental audits and current ratings in canonical order", async () => {
     const { db } = testApp;
@@ -39,13 +113,8 @@ describe("full club rating repair", () => {
       expect(await updateMatchResult(db, match.id, result)).toEqual({ match: { id: match.id, result } });
     }
 
-    const readAudits = () => db.select().from(matches)
-      .where(eq(matches.clubId, club.id)).orderBy(matches.id);
-    const readRatings = async () => (await db.select().from(playerRatings)
-      .where(eq(playerRatings.clubId, club.id)).orderBy(playerRatings.playerId))
-      .map(({ updatedAt, ...rating }) => rating);
-    const expectedAudits = await readAudits();
-    const expectedRatings = await readRatings();
+    const expectedAudits = await readAudits(club.id);
+    const expectedRatings = await readRatings(club.id);
     expect(expectedRatings.find((row) => row.playerId === white.id)).toMatchObject({
       gamesPlayed: 3, lastGameDate: later!.playedOn, lastGameMatchId: later!.id
     });
@@ -62,8 +131,8 @@ describe("full club rating repair", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ playersUpdated: 3 });
-    expect(await readAudits()).toEqual(expectedAudits);
-    expect(await readRatings()).toEqual(expectedRatings);
+    expect(await readAudits(club.id)).toEqual(expectedAudits);
+    expect(await readRatings(club.id)).toEqual(expectedRatings);
     expect(await db.select().from(playerRatings).where(eq(playerRatings.clubId, otherClub.id)))
       .toEqual(otherRatings);
   });

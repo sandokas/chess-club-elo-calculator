@@ -5,7 +5,7 @@ import { players, playerRatings, clubs, matches } from "@chess-club/db";
 import { parsePaginationParams, parseSortParams, parseStringFilter, escapeLikePattern, parseBooleanFilter, parseNumberFilter, parseDateFilter } from "../lib/validators.js";
 import { playersSortColumnMap, buildWhereClause } from "../lib/query-helpers.js";
 import { createValidationError } from "../lib/errors.js";
-import type { DbTransaction } from "./ratings.js";
+import { isRatedMatch, matchInvolvesPlayer, newestRatingFirst, ratingRoundJoin, type DbTransaction } from "./ratings.js";
 
 type PlayersQuerystring = {
   page?: string;
@@ -273,38 +273,38 @@ export async function getPlayerById(
   const matchesResult = await db.execute(
     sql`
       SELECT
-        m.id,
-        m.white_player_id AS "whitePlayerId",
+        matches.id,
+        matches.white_player_id AS "whitePlayerId",
         wp.display_name AS "whitePlayerName",
-        m.black_player_id AS "blackPlayerId",
+        matches.black_player_id AS "blackPlayerId",
         bp.display_name AS "blackPlayerName",
-        m.result,
-        m.played_on AS "playedOn",
-        m.tournament_id AS "tournamentId",
+        matches.result,
+        matches.played_on AS "playedOn",
+        matches.tournament_id AS "tournamentId",
         t.name AS "tournamentName",
         CASE
-          WHEN m.white_player_id = ${playerId} THEN m.white_elo_before
-          ELSE m.black_elo_before
+          WHEN matches.white_player_id = ${playerId} THEN matches.white_elo_before
+          ELSE matches.black_elo_before
         END AS "eloBefore",
         CASE
-          WHEN m.white_player_id = ${playerId} THEN m.white_elo_after
-          ELSE m.black_elo_after
+          WHEN matches.white_player_id = ${playerId} THEN matches.white_elo_after
+          ELSE matches.black_elo_after
         END AS "eloAfter",
         CASE
-          WHEN m.white_player_id = ${playerId} THEN m.white_glicko_rating_before
-          ELSE m.black_glicko_rating_before
+          WHEN matches.white_player_id = ${playerId} THEN matches.white_glicko_rating_before
+          ELSE matches.black_glicko_rating_before
         END AS "glickoRatingBefore",
         CASE
-          WHEN m.white_player_id = ${playerId} THEN m.white_glicko_rating_after
-          ELSE m.black_glicko_rating_after
+          WHEN matches.white_player_id = ${playerId} THEN matches.white_glicko_rating_after
+          ELSE matches.black_glicko_rating_after
         END AS "glickoRatingAfter"
-      FROM matches m
-      JOIN players wp ON wp.id = m.white_player_id
-      JOIN players bp ON bp.id = m.black_player_id
-      JOIN tournaments t ON t.id = m.tournament_id
-      WHERE (m.white_player_id = ${playerId} OR m.black_player_id = ${playerId})
-        AND m.result IS NOT NULL
-      ORDER BY m.played_on DESC, m.id DESC
+      FROM matches
+      LEFT JOIN rounds ON ${ratingRoundJoin}
+      JOIN players wp ON wp.id = matches.white_player_id
+      JOIN players bp ON bp.id = matches.black_player_id
+      JOIN tournaments t ON t.id = matches.tournament_id
+      WHERE ${matchInvolvesPlayer(playerId)} AND ${isRatedMatch}
+      ORDER BY ${sql.join(newestRatingFirst, sql`, `)}
       LIMIT 20
     `
   );

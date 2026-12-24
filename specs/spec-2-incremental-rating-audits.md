@@ -75,11 +75,13 @@ Rating operations need one deterministic order shared by incremental checks and 
 The canonical order is:
 
 1. `played_on` ascending
-2. match ID ascending
+2. tournament ID ascending
+3. round number ascending, with games lacking a round last within that tournament
+4. match ID ascending
 
-All code that answers "is this the latest game?", selects a replay suffix, or performs a full recomputation must use this ordering. A helper should own this ordering rule so SQL predicates and in-memory sorting do not silently diverge.
+The ordering in `apps/api/src/services/ratings.ts` drives replay, latest-game checks, undo and player history. Each tournament stays together on a given day. Tournament ID breaks ties deterministically when several events share a date. It does not establish their actual start times.
 
-If tournament round order is intended to override match ID order for games on the same date, that must be introduced as a separate schema/design change. Until then, existing `played_on, id` behavior remains canonical.
+This replaces the previous `played_on, id` rule because imported UUIDv4 IDs can scramble the rounds. Existing clubs need a one-time replay before resuming result entry. See [Operations](../OPERATIONS.md#switching-to-round-order).
 
 ## Required Design
 
@@ -117,16 +119,9 @@ Tournament result entry uses this same operation once per game. A tournament-lev
 
 A match can be applied incrementally only when neither player has a later completed rated match in canonical order.
 
-The check must consider each player's appearances as both white and black. The current color-specific check is insufficient because it can miss a later game where the player changed colors.
+The check considers each player's appearances as both white and black so a change of colors cannot hide a later game.
 
-Conceptually:
-
-```sql
-WHERE (white_player_id = $playerId OR black_player_id = $playerId)
-  AND result IS NOT NULL
-  AND black_player_id IS NOT NULL
-  AND (played_on, id) > ($playedOn, $matchId)
-```
+Use `relativeRatingMatch` to compare each candidate with the reference game. Both sides use the canonical order, including when either game has no round.
 
 This policy prevents a new result from being inserted into the middle of an already-applied rating chain without replay.
 

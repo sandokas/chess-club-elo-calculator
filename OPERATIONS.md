@@ -111,6 +111,15 @@ docker compose exec -T postgres psql -U chess_club -d chess_club -v ON_ERROR_STO
 
 Do not create alternate dump folders (`.dumps/`, `tmp/`, etc.) — keep all dumps in `backups/`.
 
+### Switching to round order
+
+The [rating order](specs/spec-2-incremental-rating-audits.md#canonical-match-order) changed for same-day games. Deploying the API alone leaves earlier ratings and audit snapshots in the old order.
+
+1. Pause result entry, round edits and imports. Back up the database as described above and verify the restore in isolation.
+2. On the restored copy, run the new API's admin `POST /clubs/:clubId/ratings/recompute` for the intended club. Compare the rating changes and last-game pointers. Check that results, dates, players and game counts are unchanged. Repeat the replay and confirm ratings and snapshots remain identical, excluding update timestamps.
+3. With approval, run the same operation once per affected club on the updated API before resuming writes. The service takes the club lock and commits ratings and match audits in one transaction. Verify against the rehearsal.
+4. A failed transaction rolls back automatically. If a committed result differs from the rehearsal, keep writes paused, check that the source data and configuration match, and restore the verified backup into a clean database with the previous API version before switching back.
+
 ## Testing
 
 **TypeScript**: `pnpm test` (Vitest)

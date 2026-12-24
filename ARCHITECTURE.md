@@ -38,7 +38,7 @@ Rating calculation logic lives in `apps/api/src/lib/ratings/`. Result entry and 
 - When undoing a match result (setting to null): reverts player ratings to stored "before" values from that match, decrements `games_played`, and restores `last_game_date` to the next-most-recent real match. No recomputation of subsequent matches.
 - Only the player's LAST game can be updated - prevents updating earlier games without rewinding game by game.
 - Only one tournament can be ongoing at a time for a club (status `draft` or `active`).
-- Admins can call `POST /clubs/:clubId/ratings/recompute` to replay completed games in date and match ID order. The transaction rebuilds player ratings, latest-game pointers and audit fields together. Players without rated games return to the workspace defaults or configured overrides.
+- Admins can call `POST /clubs/:clubId/ratings/recompute` to replay completed games in [canonical match order](specs/spec-2-incremental-rating-audits.md#canonical-match-order). The transaction rebuilds player ratings, latest-game pointers and audit fields together. Players without rated games return to the workspace defaults or configured overrides.
 
 **Bye Matches (excluded from rating math)**
 Virtual matches for byes are stored with `black_player_id = NULL` and `result = 1`. They count for tournament standings (1 point) but are invisible to rating math:
