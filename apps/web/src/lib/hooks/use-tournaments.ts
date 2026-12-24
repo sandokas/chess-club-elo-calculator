@@ -1,27 +1,28 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchJson, postJson, putJson, deleteJson } from "../http.js";
+import type { TournamentsListData } from "../types.js";
 
-export function useClubTournaments(
-  clubId: string | undefined,
-  page: number = 1,
-  limit: number = 20,
-  sortBy: string = "startsOn",
-  sortOrder: string = "desc",
-  filters: { name?: string; status?: string } = {}
-) {
-  const params = new URLSearchParams({
-    page: page.toString(),
-    limit: limit.toString(),
-    sortBy,
-    sortOrder
-  });
+type TournamentListOptions = {
+  page?: number;
+  limit: number;
+  sortBy?: string;
+  sortOrder?: string;
+  name?: string;
+  status?: string;
+};
 
-  if (filters.name) params.append("name", filters.name);
-  if (filters.status) params.append("status", filters.status);
+export function loadClubTournaments(clubId: string, options: TournamentListOptions, signal: AbortSignal) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  return fetchJson<TournamentsListData>(`/clubs/${clubId}/tournaments?${params}`, signal);
+}
 
+export function useClubTournaments(clubId: string | undefined, options: TournamentListOptions) {
   return useQuery({
-    queryKey: ["clubs", clubId, "tournaments", page, limit, sortBy, sortOrder, filters],
-    queryFn: ({ signal }) => fetchJson<{ tournaments: any[]; pagination: any }>(`/clubs/${clubId}/tournaments?${params.toString()}`, signal),
+    queryKey: ["clubs", clubId, "tournaments", options],
+    queryFn: ({ signal }) => loadClubTournaments(clubId!, options, signal),
     enabled: !!clubId,
   });
 }
@@ -29,9 +30,13 @@ export function useClubTournaments(
 export function useTournament(tournamentId: string | undefined) {
   return useQuery({
     queryKey: ["tournaments", tournamentId],
-    queryFn: ({ signal }) => fetchJson<{ tournament: any; matches: any[]; standings: any[]; tournamentPlayers: any[] }>(`/tournaments/${tournamentId}`, signal),
+    queryFn: ({ signal }) => loadTournamentDetail(tournamentId!, signal),
     enabled: !!tournamentId,
   });
+}
+
+export function loadTournamentDetail(tournamentId: string, signal?: AbortSignal) {
+  return fetchJson<{ tournament: any; matches: any[]; standings: any[]; tournamentPlayers: any[] }>(`/tournaments/${tournamentId}`, signal);
 }
 
 export function useCreateTournament(clubId: string) {
@@ -132,10 +137,14 @@ export function useMarkPlayerDropout() {
   });
 }
 
+export function loadTournamentRounds(tournamentId: string, signal?: AbortSignal) {
+  return fetchJson<{ rounds: { id: string; number: number }[] }>(`/tournaments/${tournamentId}/rounds`, signal);
+}
+
 export function useTournamentRounds(tournamentId: string | undefined) {
   return useQuery({
     queryKey: ["tournaments", tournamentId, "rounds"],
-    queryFn: ({ signal }) => fetchJson<{ rounds: any[] }>(`/tournaments/${tournamentId}/rounds`, signal),
+    queryFn: ({ signal }) => loadTournamentRounds(tournamentId!, signal),
     enabled: !!tournamentId,
   });
 }
@@ -144,7 +153,7 @@ export function useCreateTournamentRound(tournamentId: string) {
   const queryClient = useQueryClient();
   
   return useMutation({
-    mutationFn: (data: { startsOn?: string }) =>
+    mutationFn: (data: { startsOn?: string; pairings?: { whitePlayerId: string; blackPlayerId: string | null }[] }) =>
       postJson<{ round: any }>(`/tournaments/${tournamentId}/rounds`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["tournaments", tournamentId, "rounds"] });
@@ -193,12 +202,12 @@ export function useRoundMatches(roundId: string | undefined) {
   });
 }
 
-export function useUpdateMatchResult(matchId: string) {
+export function useUpdateMatchResult() {
   const invalidateMatchData = useInvalidateMatchData();
 
   return useMutation({
-    mutationFn: (data: { result: number | null }) =>
-      putJson<{ match: any }>(`/matches/${matchId}/result`, data),
+    mutationFn: ({ matchId, result }: { matchId: string; result: number | null }) =>
+      putJson<{ match: any }>(`/matches/${matchId}/result`, { result }),
     onSuccess: invalidateMatchData,
   });
 }

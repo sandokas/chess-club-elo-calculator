@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { useToast } from "../../hooks/use-toast";
-import { apiBaseUrl } from "../../lib/http.js";
+import { useUpdateMatchResult } from "../../lib/hooks/use-tournaments";
 
 interface Match {
   id: string;
@@ -32,22 +32,12 @@ export function EditMatchResultDialog({ match, open, onOpenChange, onSaved }: Ed
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedResult, setSelectedResult] = useState<number | null>(match.result ?? null);
+  const updateMatchResult = useUpdateMatchResult();
 
   const onSubmit = async () => {
     setIsSubmitting(true);
     try {
-      const response = await fetch(`${apiBaseUrl}/matches/${match.id}/result`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ result: selectedResult }),
-      });
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ message: "Unknown error" }));
-        throw new Error(error.message || `API responded with ${response.status}`);
-      }
+      await updateMatchResult.mutateAsync({ matchId: match.id, result: selectedResult });
 
       toast({
         title: "Match result updated",

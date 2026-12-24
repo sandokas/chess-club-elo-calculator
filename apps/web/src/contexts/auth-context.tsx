@@ -1,3 +1,5 @@
+import { ApiError, apiBaseUrl, fetchJson, postJson } from "../lib/http.js";
+import { toast } from "../hooks/use-toast.js";
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 
 export interface User {
@@ -32,17 +34,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const checkAuth = useCallback(async () => {
     try {
-      const response = await fetch("/api/auth/me", {
-        credentials: "include"
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setUser(data.user);
-      } else {
-        setUser(null);
-      }
+      const data = await fetchJson<{ user: User }>("/auth/me");
+      setUser(data.user);
     } catch (error) {
-      console.error("Auth check failed:", error);
+      if (!(error instanceof ApiError && error.status === 401)) {
+        toast({ title: "Unable to check your session", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
+      }
       setUser(null);
     } finally {
       setIsLoading(false);
@@ -55,19 +52,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(() => {
     const webBaseUrl = import.meta.env.VITE_WEB_BASE_URL ?? window.location.origin;
-    window.location.href = `${webBaseUrl}/api/auth/google/start`;
+    window.location.href = `${webBaseUrl}${apiBaseUrl}/auth/google/start`;
   }, []);
 
   const logout = useCallback(async () => {
     try {
-      await fetch("/api/auth/logout", {
-        method: "POST",
-        credentials: "include"
-      });
+      await postJson("/auth/logout");
       setUser(null);
       window.location.href = "/";
     } catch (error) {
-      console.error("Logout failed:", error);
+      toast({ title: "Unable to sign out", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
     }
   }, []);
 

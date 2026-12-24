@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useDeleteClub } from "@/lib/hooks/use-clubs.js";
 
 type DeleteClubDialogProps = {
   clubId: string;
@@ -23,7 +24,8 @@ type DeleteClubDialogProps = {
 export function DeleteClubDialog({ clubId, clubName, open, onOpenChange, onDeleted }: DeleteClubDialogProps) {
   const { toast } = useToast();
   const [confirmText, setConfirmText] = useState("");
-  const [isDeleting, setIsDeleting] = useState(false);
+  const deleteClub = useDeleteClub();
+  const isDeleting = deleteClub.isPending;
 
   const expectedText = clubName.toLowerCase();
 
@@ -37,17 +39,8 @@ export function DeleteClubDialog({ clubId, clubName, open, onOpenChange, onDelet
       return;
     }
 
-    setIsDeleting(true);
-
     try {
-      const response = await fetch(`/api/clubs/${clubId}`, {
-        method: "DELETE",
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to delete club");
-      }
+      await deleteClub.mutateAsync(clubId);
 
       toast({
         title: "Club deleted",
@@ -62,8 +55,6 @@ export function DeleteClubDialog({ clubId, clubName, open, onOpenChange, onDelet
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to delete club",
       });
-    } finally {
-      setIsDeleting(false);
     }
   };
 

@@ -9,7 +9,9 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretest": "pnpm --filter @chess-club/db db:migrate:test",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pretest:e2e": "pnpm run pretest",
+    "test:e2e": "vitest run --config vitest.e2e.ts"
   },
   "dependencies": {
     "@chess-club/config": "workspace:*",
@@ -29,9 +31,11 @@
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "@vitest/coverage-v8": "catalog:",
+    "playwright": "1.66.1",
     "tsup": "^9.0.0",
     "tsx": "^4.23.16",
     "typescript": "catalog:",
+    "vite": "^8.4.2",
     "vitest": "catalog:"
   }
 }

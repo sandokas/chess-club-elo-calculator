@@ -14,32 +14,10 @@ import { AdminOverviewSkeleton } from "@/components/dashboard/admin-overview-ske
 import { StatusCard } from "@/components/shared/status-card";
 import { formatDate } from "@/lib/formatters";
 
-interface TournamentsListState {
-  status: "loading" | "ok" | "error";
-  data?: TournamentsListData;
-  message?: string;
-}
-
-interface TournamentsListData {
-  tournaments: Array<{
-    id: string;
-    name: string;
-    startsOn: string;
-    status: "draft" | "active" | "completed";
-    playerCount: number;
-    matchCount: number;
-  }>;
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}
+import { useClubTournaments } from '@/lib/hooks/use-tournaments';
 
 export function TournamentsListPage() {
   const navigate = useNavigate();
-  const [state, setState] = useState<TournamentsListState>({ status: "loading" });
   const [searchParams, setSearchParams] = useSearchParams();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const { club, isLoading: clubLoading, error: clubError } = useClub();
@@ -52,36 +30,18 @@ export function TournamentsListPage() {
   const name = searchParams.get("name") || "";
   const status = searchParams.get("status") || "";
 
+  const { data, error, isPending } = useClubTournaments(club?.id, {
+    page, limit, sortBy, sortOrder, name, status
+  });
+  const message = clubError || error?.message;
+
   useEffect(() => {
-    if (clubLoading || !club) return;
-    if (clubError) {
-      setState({ status: "error", message: clubError });
-      return;
+    if (page > 1 && error?.message === "Page exceeds total pages") {
+      const params = new URLSearchParams(searchParams);
+      params.set("page", "1");
+      setSearchParams(params, { replace: true });
     }
-
-    const controller = new AbortController();
-
-    loadTournamentsList(controller.signal, page, limit, sortBy, sortOrder, name, status, club)
-      .then((data) => {
-        setState({ status: "ok", data });
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
-        if (error instanceof Error && error.message === "Page exceeds total pages") {
-          // Redirect to first page
-          setSearchParams({ page: "1", sortBy, sortOrder, limit: limit.toString(), name, status });
-          return;
-        }
-        setState({
-          status: "error",
-          message: error instanceof Error ? error.message : "Unable to load tournaments"
-        });
-      });
-
-    return () => controller.abort();
-  }, [page, limit, sortBy, sortOrder, name, status, club, clubLoading, clubError]);
+  }, [page, error, searchParams, setSearchParams]);
 
   const handleSort = (column: string) => {
     const newSortOrder = sortBy === column ? (sortOrder === "asc" ? "desc" : "asc") : "desc";
@@ -124,11 +84,11 @@ export function TournamentsListPage() {
         </div>
       </header>
 
-      {state.status === "loading" && <AdminOverviewSkeleton />}
-      {state.status === "error" && <StatusCard title="Unable to load tournaments" message={state.message || "Unknown error"} tone="error" />}
-      {state.status === "ok" && state.data && (
+      {!message && (clubLoading || isPending) && <AdminOverviewSkeleton />}
+      {message && <StatusCard title="Unable to load tournaments" message={message} tone="error" />}
+      {!message && data && (
         <>
-          {state.data.pagination.total === 0 ? (
+          {data.pagination.total === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center py-12">
                 <p className="text-muted-foreground text-lg mb-4">No tournaments yet</p>
@@ -143,10 +103,10 @@ export function TournamentsListPage() {
           ) : (
             <>
               <section className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4" aria-label="Tournaments summary">
-                <StatCard label="Total tournaments" value={state.data.pagination.total} />
-                <StatCard label="Current page" value={state.data.pagination.page} />
-                <StatCard label="Per page" value={state.data.pagination.limit} />
-                <StatCard label="Total pages" value={state.data.pagination.totalPages} />
+                <StatCard label="Total tournaments" value={data.pagination.total} />
+                <StatCard label="Current page" value={data.pagination.page} />
+                <StatCard label="Per page" value={data.pagination.limit} />
+                <StatCard label="Total pages" value={data.pagination.totalPages} />
               </section>
 
           <Card>
@@ -231,7 +191,7 @@ export function TournamentsListPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {state.data.tournaments.map((tournament) => (
+                    {data.tournaments.map((tournament) => (
                       <TableRow key={tournament.id}>
                         <TableCell><Link to={`/tournaments/${tournament.id}`} className="font-medium hover:underline text-sm sm:text-base">{tournament.name}</Link></TableCell>
                         <TableCell>
@@ -258,18 +218,18 @@ export function TournamentsListPage() {
                     Previous
                   </button>
                   <span className="text-sm text-muted-foreground">
-                    Page {page} of {state.data.pagination.totalPages}
+                    Page {page} of {data.pagination.totalPages}
                   </span>
                   <button
                     onClick={() => handlePageChange(page + 1)}
-                    disabled={page === state.data.pagination.totalPages}
+                    disabled={page === data.pagination.totalPages}
                     className="px-3 py-1 text-sm rounded bg-muted hover:bg-muted/80 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Next
                   </button>
                 </div>
                 <span className="text-xs sm:text-sm text-muted-foreground">
-                  Showing {((page - 1) * limit) + 1}-{Math.min(page * limit, state.data.pagination.total)} of {state.data.pagination.total}
+                  Showing {((page - 1) * limit) + 1}-{Math.min(page * limit, data.pagination.total)} of {data.pagination.total}
                 </span>
               </div>
             </CardContent>
@@ -291,31 +251,4 @@ export function TournamentsListPage() {
       )}
     </section>
   );
-}
-
-async function loadTournamentsList(signal: AbortSignal, page: number, limit: number, sortBy: string, sortOrder: string, name: string, status: string, club?: { id: string }): Promise<TournamentsListData> {
-  if (!club) {
-    throw new Error("No club selected. Please select a club from the dropdown.");
-  }
-
-  const params = new URLSearchParams({
-    page: page.toString(),
-    limit: limit.toString(),
-    sortBy,
-    sortOrder
-  });
-
-  if (name) params.append("name", name);
-  if (status) params.append("status", status);
-
-  const response = await fetch(
-    `/clubs/${club.id}/tournaments?${params.toString()}`,
-    { signal }
-  );
-
-  if (!response.ok) {
-    throw new Error(`Failed to load tournaments: ${response.statusText}`);
-  }
-
-  return response.json();
 }

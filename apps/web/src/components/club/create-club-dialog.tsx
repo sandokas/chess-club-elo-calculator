@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useClub } from "@/contexts/club-context.js";
+import { useCreateClub } from "@/lib/hooks/use-clubs.js";
 
 type CreateClubDialogProps = {
   open: boolean;
@@ -22,43 +23,31 @@ type CreateClubDialogProps = {
 
 export function CreateClubDialog({ open, onOpenChange }: CreateClubDialogProps) {
   const { toast } = useToast();
-  const { setCreateClubDialogOpen, setSelectedClubId, clubs } = useClub();
+  const { setCreateClubDialogOpen, setSelectedClubId } = useClub();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [city, setCity] = useState("");
   const [country, setCountry] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const createClub = useCreateClub();
+  const isSubmitting = createClub.isPending;
 
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
 
     try {
-      const response = await fetch(`/api/clubs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          description: description.trim() || undefined,
-          city: city.trim() || undefined,
-          country: country.trim() || undefined,
-        }),
+      const data = await createClub.mutateAsync({
+        name: name.trim(),
+        description: description.trim() || undefined,
+        city: city.trim() || undefined,
+        country: country.trim() || undefined,
       });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to create club");
-      }
-
-      const data = await response.json();
       toast({
         title: "Success",
         description: "Club created successfully.",
       });
 
-      // Switch to the newly created club and reload
       setSelectedClubId(data.club.id);
       window.location.reload();
     } catch (error) {
@@ -67,8 +56,6 @@ export function CreateClubDialog({ open, onOpenChange }: CreateClubDialogProps) 
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to create club",
       });
-    } finally {
-      setIsSubmitting(false);
     }
   };
 

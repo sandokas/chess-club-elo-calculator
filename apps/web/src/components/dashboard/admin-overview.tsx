@@ -180,9 +180,6 @@ export function AdminOverview({ data, activeOnly, onActiveOnlyChange }: { data: 
         clubId={data.club.id}
         open={recomputeRatingsDialogOpen}
         onOpenChange={setRecomputeRatingsDialogOpen}
-        onRecomputed={() => {
-          // Data will be refreshed when user closes dialog
-        }}
       />
     </section>
   );

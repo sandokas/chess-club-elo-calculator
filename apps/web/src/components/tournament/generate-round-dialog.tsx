@@ -1,5 +1,5 @@
 import { usesManualPairings } from "../../lib/schemas";
-import { useTournamentPlayers } from "../../lib/hooks/use-tournaments";
+import { useCreateTournamentRound, useTournamentPlayers, useUpdateTournament } from "../../lib/hooks/use-tournaments";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
@@ -15,7 +15,6 @@ import {
 import { useToast } from "../../hooks/use-toast";
 import type { Tournament } from "../../lib/types.js";
 import { nextRoundStart, roundStartWithOffset } from "../../lib/date-utils.js";
-import { apiBaseUrl } from "../../lib/http.js";
 
 interface GenerateRoundDialogProps {
   tournament: Partial<Tournament>;
@@ -32,11 +31,13 @@ export function GenerateRoundDialog(props: GenerateRoundDialogProps) {
 function RoundForm({ tournament, matches, open, onOpenChange, onGenerated }: GenerateRoundDialogProps) {
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const createRound = useCreateTournamentRound(tournament.id ?? "");
+  const updateTournament = useUpdateTournament(tournament.id ?? "");
 
   const fixedManual = usesManualPairings(tournament);
   const [manual, setManual] = useState(fixedManual);
   const [date, setDate] = useState(() => nextRoundStart(tournament.startsOn, matches));
-  const [boards, setBoards] = useState([["", ""]]);
+  const [boards, setBoards] = useState<[string, string][]>([["", ""]]);
   const roster = useTournamentPlayers(manual ? tournament.id : undefined);
   const players: { playerId: string; displayName: string }[] = roster.data?.players ?? [];
   const selected = new Set(boards.flat());
@@ -52,32 +53,11 @@ function RoundForm({ tournament, matches, open, onOpenChange, onGenerated }: Gen
         })) : undefined,
       };
 
-      const response = await fetch(`${apiBaseUrl}/tournaments/${tournament.id}/rounds`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(bodyData),
-      });
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ message: "Unknown error" }));
-        throw new Error(error.message || `API responded with ${response.status}`);
-      }
-
-      const { round } = await response.json();
+      const { round } = await createRound.mutateAsync(bodyData);
 
       // If tournament is in draft status, set it to active
       if (tournament.status === "draft") {
-        const updateResponse = await fetch(`${apiBaseUrl}/tournaments/${tournament.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "active" }),
-        });
-        if (!updateResponse.ok) {
-          const error = await updateResponse.json().catch(() => ({ message: "Unknown error" }));
-          throw new Error(error.message || `Failed to update tournament status`);
-        }
+        await updateTournament.mutateAsync({ status: "active" });
       }
 
       toast({
@@ -133,7 +113,7 @@ function RoundForm({ tournament, matches, open, onOpenChange, onGenerated }: Gen
                     <select key={color} value={value} aria-label={`Board ${index + 1} ${color}`}
                       className="min-w-0 flex-1 rounded border bg-background p-2"
                       onChange={event => {
-                        const next = boards.map(row => [...row]);
+                        const next = boards.map<[string, string]>(row => [...row]);
                         next[index]![side] = event.target.value;
                         setBoards(next);
                       }}>

@@ -34,7 +34,6 @@ import { GlobalCreateClubDialog } from "./components/club/global-create-club-dia
 import { formatRating, formatDate, formatCompactResult } from "./lib/formatters.js";
 import { useClub } from "./contexts/club-context.js";
 import type { Club, Player, Tournament, LeaderboardEntry, AdminData, TournamentsListState, TournamentsListData, TournamentDetail, TournamentDetailState, Match, Standing, PlayerDetail, PlayerMatch } from "./lib/types.js";
-import { fetchJson, apiBaseUrl } from "./lib/http.js";
 
 export function App() {
   return (

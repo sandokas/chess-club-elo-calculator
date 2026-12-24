@@ -1,11 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { fetchJson, postJson, putJson, deleteJson } from "../http.js";
-import type { Club, Player, Tournament, LeaderboardEntry, PlayersListData, PlayerDetail } from "../types.js";
+import { fetchJson, postJson, patchJson, deleteJson } from "../http.js";
+import type { Club, Player, LeaderboardEntry, PlayersListData, PlayerDetail } from "../types.js";
 
-export function useClubs() {
+export function useClubs(enabled: boolean = true) {
   return useQuery({
     queryKey: ["clubs"],
     queryFn: ({ signal }) => fetchJson<{ clubs: Club[] }>("/clubs", signal),
+    enabled,
   });
 }
 
@@ -13,14 +14,6 @@ export function useClubPlayers(clubId: string | undefined) {
   return useQuery({
     queryKey: ["clubs", clubId, "players"],
     queryFn: ({ signal }) => fetchJson<{ players: Player[] }>(`/clubs/${clubId}/players`, signal),
-    enabled: !!clubId,
-  });
-}
-
-export function useClubTournaments(clubId: string | undefined, limit?: number) {
-  return useQuery({
-    queryKey: ["clubs", clubId, "tournaments", limit],
-    queryFn: ({ signal }) => fetchJson<{ tournaments: Tournament[]; pagination: { total: number } }>(`/clubs/${clubId}/tournaments?limit=${limit || 10}`, signal),
     enabled: !!clubId,
   });
 }
@@ -50,7 +43,7 @@ export function useUpdateClub(clubId: string) {
   
   return useMutation({
     mutationFn: (data: { name?: string; description?: string; city?: string; country?: string }) =>
-      putJson<{ club: Club }>(`/clubs/${clubId}`, data),
+      patchJson<{ club: Club }>(`/clubs/${clubId}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["clubs"] });
     },
@@ -72,7 +65,7 @@ export function useRecomputeRatings() {
   const queryClient = useQueryClient();
   
   return useMutation({
-    mutationFn: (clubId: string) => postJson<{ message: string; playersUpdated: number }>(`/clubs/${clubId}/ratings/recompute`, {}),
+    mutationFn: (clubId: string) => postJson<{ message: string; playersUpdated: number }>(`/clubs/${clubId}/ratings/recompute`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["clubs"] });
       queryClient.invalidateQueries({ queryKey: ["players"] });

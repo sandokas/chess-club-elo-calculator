@@ -1,15 +1,7 @@
-import { createContext, useContext, useState, useEffect } from 'react';
-import { apiBaseUrl } from '../lib/http.js';
+import { createContext, useContext, useState } from 'react';
+import { useClubs } from '../lib/hooks/use-clubs.js';
 import { useAuth } from './auth-context.js';
-
-type Club = {
-  id: string;
-  name: string;
-  slug: string;
-  description: string | null;
-  city: string | null;
-  country: string | null;
-};
+import type { Club } from '../lib/types.js';
 
 type ClubContextValue = {
   club: Club | null;
@@ -26,69 +18,20 @@ const ClubContext = createContext<ClubContextValue | null>(null);
 
 export function ClubProvider({ children }: { children: React.ReactNode }) {
   const { user, isLoading: isAuthLoading } = useAuth();
-  const [clubs, setClubs] = useState<Club[]>([]);
-  const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
+  const clubsQuery = useClubs(!!user && !isAuthLoading);
+  const clubs: Club[] = user ? clubsQuery.data?.clubs ?? [] : [];
+  const [preferredClubId, setPreferredClubId] = useState(() => localStorage.getItem('selectedClubId'));
   const [createClubDialogOpen, setCreateClubDialogOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const isLoading = isAuthLoading || (!!user && clubsQuery.isLoading);
+  const error = user && clubsQuery.error
+    ? clubsQuery.error instanceof Error ? clubsQuery.error.message : 'Failed to load clubs'
+    : null;
 
-  const club = clubs.find(c => c.id === selectedClubId) || null;
-
-  useEffect(() => {
-    if (isAuthLoading) {
-      setIsLoading(true);
-      return;
-    }
-
-    if (!user) {
-      setClubs([]);
-      setSelectedClubId(null);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
-
-    const controller = new AbortController();
-
-    // Load saved club ID from localStorage
-    const savedClubId = localStorage.getItem('selectedClubId');
-
-    fetch(`${apiBaseUrl}/clubs`, {
-      credentials: 'include',
-      signal: controller.signal
-    })
-      .then(async res => {
-        if (!res.ok) {
-          throw new Error(`Failed to load clubs (${res.status})`);
-        }
-        return res.json();
-      })
-      .then((data: { clubs: Club[] }) => {
-        setClubs(data.clubs);
-
-        // Select saved club if it exists in the list, otherwise select first club
-        if (savedClubId && data.clubs.find(c => c.id === savedClubId)) {
-          setSelectedClubId(savedClubId);
-        } else if (data.clubs.length > 0 && data.clubs[0]) {
-          setSelectedClubId(data.clubs[0].id);
-        }
-
-        setIsLoading(false);
-        setError(null);
-      })
-      .catch(err => {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return;
-        }
-        setError(err.message);
-        setIsLoading(false);
-      });
-
-    return () => controller.abort();
-  }, [isAuthLoading, user]);
+  const club = clubs.find(c => c.id === preferredClubId) ?? clubs[0] ?? null;
+  const selectedClubId = club?.id ?? null;
 
   const handleSetSelectedClubId = (clubId: string) => {
-    setSelectedClubId(clubId);
+    setPreferredClubId(clubId);
     localStorage.setItem('selectedClubId', clubId);
   };
 

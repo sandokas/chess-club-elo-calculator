@@ -39,7 +39,29 @@ docker compose up -d postgres          # one-time per workstation
 pnpm --filter @chess-club/api test     # auto-bootstraps chess_club_test via the `pretest` hook
 ```
 
-Run `pnpm test` for the whole workspace.
+Run `pnpm test` for the workspace unit and integration suites. CI runs browser tests separately afterward.
+
+### Browser tests
+
+Use the same host setup and dedicated `chess_club_test` database described above.
+Run these commands from the repository root after installing workspace dependencies.
+
+```bash
+# Once per machine and after upgrading Playwright
+pnpm --filter @chess-club/api exec playwright install --with-deps chromium --only-shell
+
+# Run the browser suite
+pnpm --filter @chess-club/api test:e2e
+```
+
+The suite starts Fastify and Vite on loopback ports and drives Chromium through
+the web app's API proxy. It seeds a real owner session and skips Google sign-in.
+Each scenario gets a clean browser context and resets the test database.
+Run it separately from other tests using that database.
+
+Add journeys in `apps/api/test/dashboard.e2e.ts`. Check the visible outcome and
+reload after writes to confirm persistence. Uncaught page errors and unexpected
+HTTP errors fail the test. On failure, the test logs the page text and errors.
 
 Run a single file:
 

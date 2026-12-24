@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteClubDialog } from "./delete-club-dialog";
+import { useUpdateClub } from "@/lib/hooks/use-clubs.js";
 
 type EditClubDialogProps = {
   clubId: string;
@@ -34,29 +35,19 @@ export function EditClubDialog({ clubId, open, onOpenChange, currentClub, onUpda
   const [description, setDescription] = useState(currentClub.description || "");
   const [city, setCity] = useState(currentClub.city || "");
   const [country, setCountry] = useState(currentClub.country || "");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const updateClub = useUpdateClub(clubId);
+  const isSubmitting = updateClub.isPending;
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
-
     try {
-      const response = await fetch(`/api/clubs/${clubId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await updateClub.mutateAsync({
           name: name || undefined,
           description: description || undefined,
           city: city || undefined,
           country: country || undefined,
-        }),
       });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to update club");
-      }
 
       toast({
         title: "Success",
@@ -70,8 +61,6 @@ export function EditClubDialog({ clubId, open, onOpenChange, currentClub, onUpda
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to update club",
       });
-    } finally {
-      setIsSubmitting(false);
     }
   };
 

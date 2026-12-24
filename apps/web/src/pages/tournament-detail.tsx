@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { Pencil, Trophy, List, Play, Trash } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiBaseUrl } from "@/lib/http";
+import { loadTournamentRounds, loadTournamentDetail, useDeleteRound, useUpdateMatchResult, useUpdateTournament } from "@/lib/hooks/use-tournaments";
 import { EditTournamentDialog } from "@/components/tournament/edit-tournament-dialog";
 import { GenerateRoundDialog } from "@/components/tournament/generate-round-dialog";
 import { EditRoundStartDialog } from "@/components/tournament/edit-round-start-dialog";
@@ -75,6 +75,10 @@ export function TournamentDetailPage() {
   const [editRoundStartOpen, setEditRoundStartOpen] = useState(false);
   const selectedBoard = state.data?.matches.find(match => match.roundNumber === selectedRound);
   const [victoryView, setVictoryView] = useState<"victory" | "details">("victory");
+  const [matchSaveError, setMatchSaveError] = useState<{ matchId: string; message: string } | null>(null);
+  const deleteRound = useDeleteRound();
+  const updateTournament = useUpdateTournament(id ?? "");
+  const updateMatchResult = useUpdateMatchResult();
 
   useEffect(() => {
     if (!id) {
@@ -124,15 +128,11 @@ export function TournamentDetailPage() {
   const handleMatchResultChange = async (matchId: string, value: string) => {
     try {
       const result = value === "" ? null : parseFloat(value);
-      const response = await fetch(`${apiBaseUrl}/matches/${matchId}/result`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ result }),
-      });
-      if (!response.ok) throw new Error("Failed to update match result");
+      await updateMatchResult.mutateAsync({ matchId, result });
+      setMatchSaveError(null);
       handleSaved();
     } catch (error) {
-      console.error("Failed to update match result:", error);
+      setMatchSaveError({ matchId, message: error instanceof Error ? error.message : "Failed to update match result" });
     }
   };
 
@@ -142,29 +142,14 @@ export function TournamentDetailPage() {
       if (state.status !== "ok" || !id) return;
       
       // Get round ID
-      const response = await fetch(`${apiBaseUrl}/tournaments/${id}/rounds`);
-      if (!response.ok) throw new Error("Failed to fetch rounds");
-      const roundsData = await response.json();
-      const round = roundsData.rounds.find((r: any) => r.number === roundNumber);
+      const roundsData = await loadTournamentRounds(id);
+      const round = roundsData.rounds.find(r => r.number === roundNumber);
       if (!round) throw new Error("Round not found");
 
-      const deleteResponse = await fetch(`${apiBaseUrl}/rounds/${round.id}`, {
-        method: "DELETE",
-      });
-      if (!deleteResponse.ok) {
-        const errorData = await deleteResponse.json().catch(() => ({ message: "Failed to delete round" }));
-        throw new Error(errorData.message || "Failed to delete round");
-      }
+      await deleteRound.mutateAsync(round.id);
       
       // If no rounds remain, set tournament to draft
-      if (roundsData.rounds.length === 1) {
-        const updateResponse = await fetch(`${apiBaseUrl}/tournaments/${id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "draft" }),
-        });
-        if (!updateResponse.ok) throw new Error("Failed to update tournament status");
-      }
+      if (roundsData.rounds.length === 1) await updateTournament.mutateAsync({ status: "draft" });
       
       setSelectedRound(null);
       handleSaved();
@@ -188,12 +173,7 @@ export function TournamentDetailPage() {
     try {
       if (state.status !== "ok" || !id) return;
       
-      const response = await fetch(`${apiBaseUrl}/tournaments/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "completed" }),
-      });
-      if (!response.ok) throw new Error("Failed to update tournament status");
+      await updateTournament.mutateAsync({ status: "completed" });
       handleSaved();
     } catch (error) {
       console.error("Failed to finalize tournament:", error);
@@ -633,6 +613,7 @@ export function TournamentDetailPage() {
                                   <TableCell className="hidden sm:table-cell"><Link to={`/players/${match.blackPlayerId}`} className="font-medium hover:underline">{match.blackPlayerName}</Link></TableCell>
                                   <TableCell>
                                     {state.data!.tournament.status === "active" ? (
+                                      <div>
                                       <select
                                         value={match.result ?? ""}
                                         onChange={(e) => handleMatchResultChange(match.id, e.target.value)}
@@ -643,6 +624,8 @@ export function TournamentDetailPage() {
                                         <option value="0.5">½-½</option>
                                         <option value="0">0-1</option>
                                       </select>
+                                      {matchSaveError?.matchId === match.id && <p role="alert" className="mt-1 text-xs text-destructive">{matchSaveError.message}</p>}
+                                      </div>
                                     ) : (
                                       match.result === null ? (
                                         <span className="text-muted-foreground italic">Not played</span>
@@ -706,12 +689,4 @@ export function TournamentDetailPage() {
       )}
     </section>
   );
-}
-
-async function loadTournamentDetail(tournamentId: string, signal: AbortSignal): Promise<TournamentDetail> {
-  const response = await fetch(`${apiBaseUrl}/tournaments/${tournamentId}`, { signal });
-  if (!response.ok) {
-    throw new Error(`API responded with ${response.status} for tournament ${tournamentId}`);
-  }
-  return response.json() as Promise<TournamentDetail>;
 }

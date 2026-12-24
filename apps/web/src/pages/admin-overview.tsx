@@ -1,6 +1,7 @@
+import { useClubTournaments } from "../lib/hooks/use-tournaments.js";
 import { useState } from "react";
 import { useClub } from "../contexts/club-context.js";
-import { useClubPlayers, useClubTournaments, useClubLeaderboard } from "../lib/hooks/use-clubs.js";
+import { useClubPlayers, useClubLeaderboard } from "../lib/hooks/use-clubs.js";
 import { AdminOverviewSkeleton } from "../components/dashboard/admin-overview-skeleton.js";
 import { StatusCard } from "../components/shared/status-card.js";
 import { Button } from "../components/ui/button.js";
@@ -13,7 +14,7 @@ export function AdminOverviewPage() {
   const { club, clubs, isLoading: clubLoading, error: clubError, setCreateClubDialogOpen } = useClub();
   
   const { data: playersData, isLoading: playersLoading, error: playersError } = useClubPlayers(club?.id);
-  const { data: tournamentsData, isLoading: tournamentsLoading, error: tournamentsError } = useClubTournaments(club?.id);
+  const { data: tournamentsData, isLoading: tournamentsLoading, error: tournamentsError } = useClubTournaments(club?.id, { limit: 10 });
   const { data: leaderboardData, isLoading: leaderboardLoading, error: leaderboardError } = useClubLeaderboard(club?.id, activeOnly, 10);
 
   const isLoading = clubLoading || playersLoading || tournamentsLoading || leaderboardLoading;

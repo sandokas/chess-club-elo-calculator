@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRecomputeRatings } from "@/lib/hooks/use-clubs";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,53 +16,31 @@ type RecomputeRatingsDialogProps = {
   clubId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onRecomputed: () => void;
 };
 
-export function RecomputeRatingsDialog({ clubId, open, onOpenChange, onRecomputed }: RecomputeRatingsDialogProps) {
+export function RecomputeRatingsDialog({ clubId, open, onOpenChange }: RecomputeRatingsDialogProps) {
   const { toast } = useToast();
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [result, setResult] = useState<{ playersUpdated: number; matchesAudited: number } | null>(null);
-
+  const { mutateAsync, data: result, reset, isPending: isSubmitting } = useRecomputeRatings();
   const handleRecompute = async () => {
-    setIsSubmitting(true);
-    setResult(null);
-
     try {
-      const response = await fetch(`/api/clubs/${clubId}/ratings/recompute`, {
-        method: "POST",
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to recompute ratings");
-      }
-
-      const data = await response.json();
-      setResult({
-        playersUpdated: data.playersUpdated,
-        matchesAudited: data.matchesAudited,
-      });
+      const data = await mutateAsync(clubId);
 
       toast({
         title: "Success",
-        description: `Ratings recomputed successfully. ${data.playersUpdated} players updated, ${data.matchesAudited} matches audited.`,
+        description: data.message,
       });
-      onRecomputed();
     } catch (error) {
       toast({
         variant: "destructive",
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to recompute ratings",
       });
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen) {
-      setResult(null);
+      reset();
     }
     onOpenChange(newOpen);
   };
@@ -87,7 +65,7 @@ export function RecomputeRatingsDialog({ clubId, open, onOpenChange, onRecompute
         {result && (
           <Alert>
             <AlertDescription>
-              Successfully recomputed ratings for {result.playersUpdated} players and audited {result.matchesAudited} matches.
+              Players updated: {result.playersUpdated}
             </AlertDescription>
           </Alert>
         )}
@@ -96,7 +74,7 @@ export function RecomputeRatingsDialog({ clubId, open, onOpenChange, onRecompute
           <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={isSubmitting}>
             Cancel
           </Button>
-          <Button type="button" onClick={handleRecompute} disabled={isSubmitting || result !== null}>
+          <Button type="button" onClick={handleRecompute} disabled={isSubmitting || !!result}>
             {isSubmitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Recomputing...</> : "Recompute Ratings"}
           </Button>
         </DialogFooter>
