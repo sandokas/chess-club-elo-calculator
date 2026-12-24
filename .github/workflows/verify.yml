@@ -15,25 +15,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_DB: chess_club_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: local-ci-password
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Start hardened PostgreSQL
+        env:
+          POSTGRES_DB: chess_club_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-ci-password
+        run: |
+          docker build --pull -t chess-postgres:ci deploy/postgres
+          pg=$(docker run -d --rm -p 127.0.0.1::5432 \
+            -e POSTGRES_DB -e POSTGRES_USER -e POSTGRES_PASSWORD chess-postgres:ci)
+          port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+          {
+            echo "MIGRATION_POSTGRES_CONTAINER=$pg"
+            echo "MIGRATION_POSTGRES_PORT=$port"
+            echo "TEST_DB_URL=postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:$port/$POSTGRES_DB"
+          } >> "$GITHUB_ENV"
+          timeout 60 docker exec "$pg" sh -c "until pg_isready -h 127.0.0.1 -U $POSTGRES_USER; do sleep 1; done"
+      - name: Scan PostgreSQL for high and critical vulnerabilities
+        run: |
+          docker save chess-postgres:ci -o "$RUNNER_TEMP/postgres.tar"
+          docker run --rm -v "$RUNNER_TEMP/postgres.tar:/postgres.tar:ro" \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /postgres.tar --disable-telemetry --scanners vuln --severity HIGH,CRITICAL --exit-code 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -52,14 +59,11 @@ jobs:
         run: pnpm build
       - name: Verify database migrations
         run: pnpm --filter @chess-club/db exec bash scripts/verify-migrations.sh
-        env:
-          MIGRATION_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          MIGRATION_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
       - name: Test
         run: pnpm test
         env:
           NODE_ENV: test
-          DATABASE_URL: postgresql://postgres:local-ci-password@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/chess_club_test
+          DATABASE_URL: ${{ env.TEST_DB_URL }}
           SESSION_COOKIE_SECRET: local-ci-session-secret-for-tests-only
           GOOGLE_OAUTH_CLIENT_ID: local-ci-client-id
           GOOGLE_OAUTH_CLIENT_SECRET: local-ci-client-secret
