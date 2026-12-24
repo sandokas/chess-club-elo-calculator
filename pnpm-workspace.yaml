@@ -9,7 +9,7 @@ catalog:
   dotenv: ^18.0.10
   drizzle-orm: ^0.45.4
   pg: ^8.23.1
-  typescript: ^7.0.2
+  typescript: ^7.1.2
   vitest: &vitest ^5.1.2
   "@vitest/coverage-v8": *vitest
   zod: ^4.6.7

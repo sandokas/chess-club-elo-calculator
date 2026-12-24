@@ -53,13 +53,14 @@ services:
       WEB_BASE_URL: ${WEB_BASE_URL:?set WEB_BASE_URL in .env}
     ports:
       - "4000:4000"
-    volumes:
+    volumes: &workspace
       - .:/workspace
       # Anonymous volumes mask the host's node_modules dirs so the container
       # gets its own Linux-compatible installs, decoupled from whatever
       # platform-specific binaries the host has.
       - /workspace/node_modules
       - /workspace/apps/api/node_modules
+      - /workspace/apps/web/node_modules
       - /workspace/packages/db/node_modules
       - /workspace/packages/config/node_modules
     depends_on:
@@ -91,10 +92,7 @@ services:
       CHOKIDAR_USEPOLLING: ${CHOKIDAR_USEPOLLING:-true}
     ports:
       - "5173:5173"
-    volumes:
-      - .:/workspace
-      - /workspace/node_modules
-      - /workspace/apps/web/node_modules
+    volumes: *workspace
     depends_on:
       - api
 

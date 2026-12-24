@@ -1,5 +1,6 @@
 # The development image installs dependencies only.
 **
+!deploy/harden-node.sh
 !package.json
 !pnpm-workspace.yaml
 !pnpm-lock.yaml

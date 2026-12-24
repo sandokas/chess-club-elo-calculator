@@ -1,5 +1,6 @@
 # Explicit build inputs only. Never copy a checkout or environment file wholesale.
 **
+!deploy/harden-node.sh
 !package.json
 !pnpm-workspace.yaml
 !pnpm-lock.yaml

@@ -1,4 +1,5 @@
 FROM node:24-alpine
+RUN --mount=type=bind,source=deploy/harden-node.sh,target=/harden-node.sh sh /harden-node.sh
 
 # Host UID/GID for the in-container `node` user. Defaults to 1000, which is:
 #  - the UID/GID of the stock `node` user in node:*-alpine images,
