@@ -1,8 +1,17 @@
 import { type FastifyInstance } from "fastify";
 import { eq, and, isNull, isNotNull, sql } from "drizzle-orm";
 import { tournaments, rounds, matches, tournamentPlayers } from "@chess-club/db";
-import { generateSwissPairings } from "../lib/swiss-pairing.js";
+import { z } from "zod";
+import { eligiblePlayers, generateSwissPairings } from "../lib/swiss-pairing.js";
 import { updateMatchResult } from "../services/tournaments.js";
+
+const roundInput = z.object({
+  startsOn: z.string().refine(value => Number.isFinite(Date.parse(value))).optional(),
+  pairings: z.array(z.object({
+    whitePlayerId: z.string().uuid(),
+    blackPlayerId: z.string().uuid().nullable()
+  })).min(1).optional()
+});
 
 interface TournamentParams {
   id: string;
@@ -10,8 +19,10 @@ interface TournamentParams {
 
 export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
   // Round management endpoints
-  app.post<{ Params: TournamentParams; Body: { startsOn?: string } }>("/tournaments/:id/rounds", { preHandler: [app.auth.requireTournamentClubRole("organizer")] }, async (request, reply) => {
-    const { startsOn } = request.body;
+  app.post<{ Params: TournamentParams; Body: unknown }>("/tournaments/:id/rounds", { preHandler: [app.auth.requireTournamentClubRole("organizer")] }, async (request, reply) => {
+    const input = roundInput.safeParse(request.body);
+    if (!input.success) return reply.status(400).send({ error: "ValidationError", message: "Check the round date and complete every board." });
+    const { startsOn, pairings: manual } = input.data;
       
     // Get tournament details
     const tournamentResult = await app.db.select({ id: tournaments.id, status: tournaments.status, format: tournaments.format, clubId: tournaments.clubId, pairingMethod: tournaments.pairingMethod, totalRounds: tournaments.totalRounds }).from(tournaments).where(eq(tournaments.id, request.params.id)).limit(1);
@@ -25,12 +36,7 @@ export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
 
     const tournament = tournamentResult[0];
 
-    if (tournament.format !== "swiss") {
-        return reply.status(400).send({
-          error: "ValidationError",
-          message: "Round generation only supported for Swiss tournaments"
-        });
-      }
+    if (tournament.status === "completed") return reply.status(400).send({ error: "ValidationError", message: "Tournament is completed." });
 
     // Get the last round number
     const lastRoundResult = await app.db.select({ maxRound: sql`MAX(${rounds.number})`.mapWith(Number) }).from(rounds).where(eq(rounds.tournamentId, request.params.id));
@@ -57,11 +63,27 @@ export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
         });
       }
 
-    // Generate Swiss pairings
-    const pairings = await generateSwissPairings(app.db, request.params.id, nextRoundNumber, {
+    let pairings;
+    if (manual) {
+      const roster = await app.db.select({ id: tournamentPlayers.playerId }).from(tournamentPlayers)
+        .where(eligiblePlayers(request.params.id, nextRoundNumber));
+      const available = new Set(roster.map(player => player.id));
+      for (const board of manual) {
+        if (!available.delete(board.whitePlayerId) ||
+            (board.blackPlayerId !== null && !available.delete(board.blackPlayerId))) {
+          return reply.status(400).send({ error: "ValidationError", message: "Choose each eligible tournament player at most once." });
+        }
+      }
+      pairings = manual.map((board, index) => ({ ...board, boardNumber: index + 1 }));
+    } else {
+      if (tournament.format === "manual" || tournament.pairingMethod === "manual") {
+        return reply.status(400).send({ error: "ValidationError", message: "Enter the pairings for this round." });
+      }
+      pairings = await generateSwissPairings(app.db, request.params.id, nextRoundNumber, {
         pairingMethod: tournament.pairingMethod || "seeded_by_rating",
         roundNumber: nextRoundNumber
       });
+    }
 
     if (pairings.length === 0) {
         return reply.status(400).send({
@@ -72,6 +94,10 @@ export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
 
     // Create round with start date (default to NOW() if not provided)
     const startsOnValue = startsOn ? new Date(startsOn) : new Date();
+    // Preserve the submitted calendar day even when the start falls on another UTC date.
+    const playedOn = manual && startsOn && /^\d{4}-\d{2}-\d{2}T/.test(startsOn)
+      ? startsOn.slice(0, 10)
+      : (manual ? startsOnValue : new Date()).toISOString().slice(0, 10);
     const roundResult = await app.db.insert(rounds).values({
       tournamentId: request.params.id,
       number: nextRoundNumber,
@@ -98,7 +124,7 @@ export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
           whitePlayerId: pairing.whitePlayerId,
           blackPlayerId: pairing.blackPlayerId,
           boardNumber: pairing.boardNumber,
-          playedOn: new Date().toISOString().slice(0, 10),
+          playedOn,
           result: result
         });
 

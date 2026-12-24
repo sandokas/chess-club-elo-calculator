@@ -21,7 +21,7 @@ export const clubRoleEnum = pgEnum("club_role", ["owner", "admin", "organizer", 
 export const inviteStatusEnum = pgEnum("invite_status", ["pending", "accepted", "expired", "revoked"]);
 export const joinRequestStatusEnum = pgEnum("join_request_status", ["pending", "accepted", "rejected"]);
 export const tournamentFormatEnum = pgEnum("tournament_format", ["manual", "swiss"]);
-export const pairingMethodEnum = pgEnum("pairing_method", ["seeded_by_rating", "random"]);
+export const pairingMethodEnum = pgEnum("pairing_method", ["seeded_by_rating", "random", "manual"]);
 export const tournamentStatusEnum = pgEnum("tournament_status", ["draft", "active", "completed"]);
 export const roundStatusEnum = pgEnum("round_status", ["scheduled", "active", "completed"]);
 

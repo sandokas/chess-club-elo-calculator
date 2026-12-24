@@ -78,6 +78,13 @@ export async function generateSwissPairings(
 // Player loading
 // ---------------------------------------------------------------------------
 
+export function eligiblePlayers(tournamentId: string, roundNumber: number) {
+  return and(
+    eq(tournamentPlayers.tournamentId, tournamentId),
+    or(isNull(tournamentPlayers.droppedOutRound), gte(tournamentPlayers.droppedOutRound, roundNumber))
+  );
+}
+
 async function loadPlayers(
   db: Db,
   tournamentId: string,
@@ -93,10 +100,7 @@ async function loadPlayers(
   }).from(tournamentPlayers)
     .innerJoin(playersTable, eq(playersTable.id, tournamentPlayers.playerId))
     .innerJoin(playerRatings, eq(playerRatings.playerId, tournamentPlayers.playerId))
-    .where(and(
-      eq(tournamentPlayers.tournamentId, tournamentId),
-      or(isNull(tournamentPlayers.droppedOutRound), gte(tournamentPlayers.droppedOutRound, roundNumber))
-    ));
+    .where(eligiblePlayers(tournamentId, roundNumber));
 
   const players: Player[] = [];
 

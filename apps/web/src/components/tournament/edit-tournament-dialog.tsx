@@ -1,3 +1,5 @@
+import { localDateTime } from "../../lib/date-utils";
+import { pairingMethods } from "../../lib/schemas";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -24,6 +26,7 @@ type Tournament = {
   name: string;
   startsOn: string | null;
   status: string;
+  format?: string;
   pairingMethod?: string;
   totalRounds?: number | null;
 };
@@ -47,9 +50,9 @@ export function EditTournamentDialog({ tournament, open, onOpenChange, onSaved }
     resolver: zodResolver(tournamentEditSchema),
     defaultValues: {
       name: tournament.name,
-      startsOn: tournament.startsOn ? tournament.startsOn.split('T')[0] : "",
+      startsOn: tournament.startsOn ? localDateTime(tournament.startsOn) : "",
       status: tournament.status as "draft" | "active" | "completed",
-      pairingMethod: tournament.pairingMethod as "seeded_by_rating" | "random" | undefined,
+      pairingMethod: tournament.pairingMethod as TournamentEditInput["pairingMethod"],
       totalRounds: tournament.totalRounds,
     },
   });
@@ -57,7 +60,10 @@ export function EditTournamentDialog({ tournament, open, onOpenChange, onSaved }
   const currentStatus = form.watch("status");
 
   const onSubmit = async (data: TournamentEditInput) => {
-    updateTournament.mutate(data, {
+    updateTournament.mutate({
+      ...data,
+      startsOn: data.startsOn && form.getFieldState("startsOn").isDirty ? new Date(data.startsOn).toISOString() : undefined,
+    }, {
       onSuccess: () => {
         toast({
           title: "Tournament updated",
@@ -124,7 +130,7 @@ export function EditTournamentDialog({ tournament, open, onOpenChange, onSaved }
             <Label htmlFor="startsOn">Start Date</Label>
             <Input
               id="startsOn"
-              type="date"
+              type="datetime-local"
               {...form.register("startsOn")}
               disabled={updateTournament.isPending || isCompleted}
             />
@@ -164,7 +170,7 @@ export function EditTournamentDialog({ tournament, open, onOpenChange, onSaved }
               <p className="text-sm text-destructive">{form.formState.errors.totalRounds.message}</p>
             )}
           </div>
-          {!isCompleted && (
+          {!isCompleted && tournament.format !== "manual" && (
             <div className="space-y-2">
               <Label htmlFor="pairingMethod">Pairing Method</Label>
               <select
@@ -173,9 +179,10 @@ export function EditTournamentDialog({ tournament, open, onOpenChange, onSaved }
                 disabled={updateTournament.isPending || !isDraft}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <option value="seeded_by_rating">Seeded by Rating</option>
-                <option value="random">Random</option>
-              </select>
+                {Object.entries(pairingMethods).map(([method, label]) => (
+                  <option key={method} value={method}>{label}</option>
+                ))}
+                </select>
               {form.formState.errors.pairingMethod && (
                 <p className="text-sm text-destructive">{form.formState.errors.pairingMethod.message}</p>
               )}

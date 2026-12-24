@@ -15,7 +15,17 @@ export type PlayerEditInput = z.infer<typeof playerEditSchema>;
  */
 const totalRoundsSchema = z.number().min(1).max(50).nullable().optional();
 
-const pairingMethodSchema = z.enum(["seeded_by_rating", "random"]);
+export const pairingMethods = {
+  seeded_by_rating: "Seeded by Rating",
+  random: "Random",
+  manual: "Manual",
+};
+
+const pairingMethodSchema = z.enum(Object.keys(pairingMethods) as (keyof typeof pairingMethods)[]);
+
+export function usesManualPairings(tournament: { format?: string; pairingMethod?: string }) {
+  return tournament.format === "manual" || tournament.pairingMethod === "manual";
+}
 
 export const tournamentEditSchema = z.object({
   name: z.string().min(1, "Name is required").optional(),

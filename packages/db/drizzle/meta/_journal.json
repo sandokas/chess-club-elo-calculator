@@ -43,6 +43,13 @@
       "when": 1779295024526,
       "tag": "0005_add_club_join_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798126123645,
+      "tag": "0006_manual_swiss_pairing",
+      "breakpoints": true
     }
   ]
 }

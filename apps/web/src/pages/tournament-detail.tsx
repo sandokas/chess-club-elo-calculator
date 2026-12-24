@@ -105,12 +105,13 @@ export function TournamentDetailPage() {
     return () => controller.abort();
   }, [id]);
 
-  const handleSaved = () => {
+  const handleSaved = (generatedRound?: number) => {
     if (id) {
       const controller = new AbortController();
       loadTournamentDetail(id, controller.signal)
         .then((data) => {
           setState({ status: "ok", data });
+          if (generatedRound !== undefined) setSelectedRound(generatedRound);
           // Reload rounds
           fetch(`${apiBaseUrl}/tournaments/${id}/rounds`)
             .then(res => res.json())
@@ -246,6 +247,7 @@ export function TournamentDetailPage() {
             <TournamentRosterManager
               tournament={{...state.data.tournament, totalRounds: state.data.tournament.totalRounds ?? undefined}}
               onUpdated={handleSaved}
+              onGenerate={() => setGenerateDialogOpen(true)}
             />
           ) : state.data.tournament.status === "completed" ? (
             <div className="space-y-6 sm:space-y-8">
@@ -695,6 +697,7 @@ export function TournamentDetailPage() {
       {state.status === "ok" && state.data && (
         <GenerateRoundDialog
           tournament={{...state.data.tournament, totalRounds: state.data.tournament.totalRounds ?? undefined}}
+          matches={state.data.matches}
           open={generateDialogOpen}
           onOpenChange={setGenerateDialogOpen}
           onGenerated={handleSaved}
@@ -702,6 +705,7 @@ export function TournamentDetailPage() {
       )}
       {selectedRound !== null && state.status === "ok" && state.data && id && (
         <EditRoundStartDialog
+          key={selectedRound}
           roundNumber={selectedRound}
           tournamentId={id}
           currentStart={state.data.matches.find((m: Match) => m.roundNumber === selectedRound)?.roundStart ?? null}

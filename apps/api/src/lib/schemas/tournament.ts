@@ -1,7 +1,8 @@
+import { pairingMethodEnum } from "@chess-club/db";
 import { z } from "zod";
 
 const validFormats = ["manual", "swiss"] as const;
-const validPairingMethods = ["seeded_by_rating", "random"] as const;
+const validPairingMethods = pairingMethodEnum.enumValues;
 const validStatuses = ["draft", "active", "completed"] as const;
 
 export const createTournamentSchema = z.object({

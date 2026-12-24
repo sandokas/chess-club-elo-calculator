@@ -1,3 +1,4 @@
+import { pairingMethods } from "../../lib/schemas";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -16,7 +17,6 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useToast } from "../../hooks/use-toast";
 import { tournamentCreateSchema, type TournamentCreateInput } from "../../lib/schemas";
-import { getCurrentDateTime } from "../../lib/date-utils";
 import { useCreateTournament } from "../../lib/hooks/use-tournaments";
 
 const tournamentDefaults = tournamentCreateSchema.pick({ format: true, pairingMethod: true }).parse({});
@@ -45,7 +45,7 @@ export function CreateTournamentDialog({ clubId, open, onOpenChange, onCreated }
   const onSubmit = async (data: TournamentCreateInput) => {
     const submissionData = {
       ...data,
-      startsOn: data.startsOn || getCurrentDateTime(),
+      startsOn: (data.startsOn ? new Date(data.startsOn) : new Date()).toISOString(),
       totalRounds: data.totalRounds ?? undefined,
     };
 
@@ -75,7 +75,7 @@ export function CreateTournamentDialog({ clubId, open, onOpenChange, onCreated }
         <DialogHeader>
           <DialogTitle>Create Tournament</DialogTitle>
           <DialogDescription>
-            Create a new tournament. Configure the settings and add players after creation.
+            Create a Swiss tournament, then add players.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -89,21 +89,6 @@ export function CreateTournamentDialog({ clubId, open, onOpenChange, onCreated }
             />
             {form.formState.errors.name && (
               <p className="text-sm text-destructive">{form.formState.errors.name.message}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="format">Format</Label>
-            <select
-              id="format"
-              {...form.register("format")}
-              disabled={createTournament.isPending}
-              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <option value="swiss">Swiss</option>
-              <option value="manual">Manual</option>
-            </select>
-            {form.formState.errors.format && (
-              <p className="text-sm text-destructive">{form.formState.errors.format.message}</p>
             )}
           </div>
           <div className="space-y-2">
@@ -143,9 +128,15 @@ export function CreateTournamentDialog({ clubId, open, onOpenChange, onCreated }
               disabled={createTournament.isPending}
               className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <option value="seeded_by_rating">Seeded by Rating</option>
-              <option value="random">Random</option>
-            </select>
+              {Object.entries(pairingMethods).map(([method, label]) => (
+                <option key={method} value={method}>{label}</option>
+              ))}
+              </select>
+            <p className="text-sm text-muted-foreground">
+              {form.watch("pairingMethod") === "manual"
+                ? "Choose White and Black for each board after adding players."
+                : "Swiss pairings are generated automatically."}
+            </p>
             {form.formState.errors.pairingMethod && (
               <p className="text-sm text-destructive">{form.formState.errors.pairingMethod.message}</p>
             )}

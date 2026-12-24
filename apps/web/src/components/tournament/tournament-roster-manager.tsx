@@ -1,8 +1,8 @@
+import { usesManualPairings } from "../../lib/schemas";
 import { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, Trash2, Loader2, UserPlus, Play, Search, X, Pencil } from "lucide-react";
-import { GenerateRoundDialog } from "./generate-round-dialog.js";
 import { EditTournamentDialog } from "./edit-tournament-dialog.js";
 
 import { Button } from "../ui/button";
@@ -29,12 +29,12 @@ type TournamentPlayer = {
 
 interface TournamentRosterManagerProps {
   tournament: Tournament;
+  onGenerate: () => void;
   onUpdated: () => void;
 }
 
-export function TournamentRosterManager({ tournament, onUpdated }: TournamentRosterManagerProps) {
+export function TournamentRosterManager({ tournament, onUpdated, onGenerate }: TournamentRosterManagerProps) {
   const { toast } = useToast();
-  const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showDropdown, setShowDropdown] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
@@ -196,7 +196,7 @@ export function TournamentRosterManager({ tournament, onUpdated }: TournamentRos
               <Label>Pairing Method</Label>
               <div className="flex items-center gap-2">
                 <p className="text-sm font-medium capitalize">
-                  {tournament.pairingMethod?.includes("seeded") ? "Seeded by Rating" : "Random"}
+                  {usesManualPairings(tournament) ? "Manual" : tournament.pairingMethod?.includes("seeded") ? "Seeded by Rating" : "Random"}
                 </p>
                 {canEditPairingMethod && (
                   <Button
@@ -323,7 +323,7 @@ export function TournamentRosterManager({ tournament, onUpdated }: TournamentRos
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <CardTitle>Roster ({players.length})</CardTitle>
             {players.length >= 2 && tournament.status === "draft" && (
-              <Button size="sm" onClick={() => setGenerateDialogOpen(true)}>
+              <Button size="sm" onClick={onGenerate}>
                 <Play className="h-4 w-4 mr-2" />
                 Generate First Round
               </Button>
@@ -366,12 +366,6 @@ export function TournamentRosterManager({ tournament, onUpdated }: TournamentRos
           )}
         </CardContent>
       </Card>
-      <GenerateRoundDialog
-        tournament={tournament}
-        open={generateDialogOpen}
-        onOpenChange={setGenerateDialogOpen}
-        onGenerated={onUpdated}
-      />
       <EditTournamentDialog
         tournament={tournament}
         open={editDialogOpen}

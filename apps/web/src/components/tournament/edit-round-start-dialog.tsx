@@ -1,3 +1,4 @@
+import { localDateTime, roundStartWithOffset } from "../../lib/date-utils";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -44,7 +45,7 @@ export function EditRoundStartDialog({
   const form = useForm<RoundStartInput>({
     resolver: zodResolver(roundStartSchema),
     defaultValues: {
-      startsOn: currentStart ? currentStart.substring(0, 16) : "",
+      startsOn: currentStart ? localDateTime(currentStart) : "",
     },
   });
 
@@ -60,7 +61,7 @@ export function EditRoundStartDialog({
       const updateResponse = await fetch(`${apiBaseUrl}/rounds/${round.id}/starts-on`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startsOn: `${data.startsOn}:00Z` }),
+        body: JSON.stringify({ startsOn: roundStartWithOffset(data.startsOn) }),
       });
       if (!updateResponse.ok) {
         const errorData = await updateResponse.json().catch(() => ({ message: "Unknown error" }));

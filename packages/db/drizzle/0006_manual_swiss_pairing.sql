@@ -1,0 +1,1 @@
+ALTER TYPE "public"."pairing_method" ADD VALUE 'manual';

@@ -110,7 +110,7 @@ export async function registerTournamentRoutes(app: FastifyInstance) {
     if (startsOn !== undefined) updateData.startsOn = new Date(startsOn);
     if (status !== undefined) updateData.status = status as "draft" | "active" | "completed";
     if (totalRounds !== undefined) updateData.totalRounds = totalRounds;
-    if (pairingMethod !== undefined) updateData.pairingMethod = pairingMethod as "seeded_by_rating" | "random";
+    if (pairingMethod !== undefined) updateData.pairingMethod = pairingMethod;
 
     if (Object.keys(updateData).length === 0) {
       throw createValidationError("No fields to update");

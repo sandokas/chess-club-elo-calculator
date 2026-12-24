@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { eq } from "drizzle-orm";
-import { matches, playerRatings, tournaments } from "@chess-club/db";
+import { matches, playerRatings, tournamentPlayers, tournaments } from "@chess-club/db";
 import { createTestApp, type TestApp } from "../helpers/app.js";
 import { seedAuthenticatedOwner, seedPlayer, seedTournament } from "../helpers/seed.js";
 import { ratingConfig } from "@chess-club/config";
@@ -333,6 +333,52 @@ describe("tournament routes", () => {
       expect(response.statusCode).toBe(400);
       expect(response.json().message).toMatch(/last game/i);
     });
+  });
+
+  it.each(["swiss", "manual"])("records %s manual colors, date and bye and rejects duplicate or unregistered players", async (format) => {
+    const { club, session } = await seedAuthenticatedOwner(testApp.db);
+    const cookies = { sid: session.token };
+    const created = await testApp.app.inject({
+      method: "POST", url: `/clubs/${club.id}/tournaments`, cookies,
+      payload: { name: "Past tournament", format, ...(format === "swiss" && { pairingMethod: "manual" }) }
+    });
+    expect(created.statusCode).toBe(201);
+    const t = created.json().tournament;
+    expect(t.format).toBe(format);
+    if (format === "swiss") expect(t.pairingMethod).toBe("manual");
+    const ids = [];
+    for (const displayName of ["Ada", "Ben", "Cam"]) {
+      const player = await seedPlayer(testApp.db, { clubId: club.id, displayName });
+      await testApp.db.insert(tournamentPlayers).values({ tournamentId: t.id, playerId: player.id });
+      ids.push(player.id);
+    }
+    const post = (pairings?: unknown[]) => testApp.app.inject({
+      method: "POST", url: `/tournaments/${t.id}/rounds`, cookies: { sid: session.token },
+      payload: { startsOn: "2025-07-10T00:15:00+01:00", pairings }
+    });
+    const game = { whitePlayerId: ids[1], blackPlayerId: ids[0] };
+    const bye = { whitePlayerId: ids[2], blackPlayerId: null };
+    expect((await post()).statusCode).toBe(400);
+    expect((await post([game, game])).statusCode).toBe(400);
+    expect((await post([{ ...game, blackPlayerId: t.id }])).statusCode).toBe(400);
+    expect((await post([game, bye])).statusCode).toBe(201);
+    const rows = await testApp.db.select().from(matches).orderBy(matches.boardNumber);
+    expect(rows).toMatchObject([
+      { ...game, boardNumber: 1, playedOn: "2025-07-10", result: null },
+      { ...bye, boardNumber: 2, result: 1 }
+    ]);
+    const result = await testApp.app.inject({
+      method: "PUT", url: `/matches/${rows[0]!.id}/result`, cookies, payload: { result: 1 }
+    });
+    expect(result.statusCode).toBe(200);
+    expect((await post()).statusCode).toBe(400);
+    const second = await post([{ whitePlayerId: ids[2], blackPlayerId: ids[1] }]);
+    expect(second.statusCode).toBe(201);
+    expect(second.json().round.number).toBe(2);
+    const detail = await testApp.app.inject({ method: "GET", url: `/tournaments/${t.id}`, cookies });
+    const saved = detail.json().matches.find((match: { roundNumber: number }) => match.roundNumber === 2);
+    expect(saved.playedOn).toBe("2025-07-10");
+    expect(new Date(saved.roundStart).toISOString()).toBe("2025-07-09T23:15:00.000Z");
   });
 
   describe("DELETE /tournaments/:id", () => {
