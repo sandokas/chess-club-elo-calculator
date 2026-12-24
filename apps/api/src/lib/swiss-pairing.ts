@@ -61,7 +61,7 @@ const MAX_COLOR_DIFF = 2;
 // ---------------------------------------------------------------------------
 
 export async function generateSwissPairings(
-  db: Db,
+  db: Pick<Db, "select">,
   tournamentId: string,
   roundNumber: number,
   options: SwissPairingOptions
@@ -86,7 +86,7 @@ export function eligiblePlayers(tournamentId: string, roundNumber: number) {
 }
 
 async function loadPlayers(
-  db: Db,
+  db: Pick<Db, "select">,
   tournamentId: string,
   roundNumber: number
 ): Promise<Player[]> {

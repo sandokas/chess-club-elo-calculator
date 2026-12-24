@@ -4,6 +4,8 @@ import { ratingConfig } from "@chess-club/config";
 import { players, playerRatings, clubs, matches } from "@chess-club/db";
 import { parsePaginationParams, parseSortParams, parseStringFilter, escapeLikePattern, parseBooleanFilter, parseNumberFilter, parseDateFilter } from "../lib/validators.js";
 import { playersSortColumnMap, buildWhereClause } from "../lib/query-helpers.js";
+import { createValidationError } from "../lib/errors.js";
+import type { DbTransaction } from "./ratings.js";
 
 type PlayersQuerystring = {
   page?: string;
@@ -28,7 +30,7 @@ type UpdatePlayerBody = {
 };
 
 export async function createPlayer(
-  db: Db,
+  db: Db | DbTransaction,
   clubId: string,
   displayName: string
 ) {
@@ -44,7 +46,7 @@ export async function createPlayer(
     );
 
   if (existingPlayer.length > 0) {
-    throw new Error("Player with this name already exists in this club");
+    throw createValidationError("Player with this name already exists in this club");
   }
 
   const result = await db

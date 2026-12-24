@@ -46,7 +46,7 @@ function RoundForm({ tournament, matches, open, onOpenChange, onGenerated }: Gen
     setIsSubmitting(true);
     try {
       const bodyData = {
-        startsOn: manual ? roundStartWithOffset(date) : new Date().toISOString(),
+        startsOn: roundStartWithOffset(manual ? date : new Date()),
         pairings: manual ? boards.map(([whitePlayerId, black]) => ({
           whitePlayerId, blackPlayerId: black === "bye" ? null : black
         })) : undefined,

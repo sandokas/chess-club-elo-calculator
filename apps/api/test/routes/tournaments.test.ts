@@ -377,6 +377,7 @@ describe("tournament routes", () => {
     expect(second.json().round.number).toBe(2);
     const detail = await testApp.app.inject({ method: "GET", url: `/tournaments/${t.id}`, cookies });
     const saved = detail.json().matches.find((match: { roundNumber: number }) => match.roundNumber === 2);
+    expect(saved.roundId).toBe(second.json().round.id);
     expect(saved.playedOn).toBe("2025-07-10");
     expect(new Date(saved.roundStart).toISOString()).toBe("2025-07-09T23:15:00.000Z");
   });

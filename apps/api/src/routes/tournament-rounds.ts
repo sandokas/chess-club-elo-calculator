@@ -1,12 +1,24 @@
 import { type FastifyInstance } from "fastify";
-import { eq, and, isNull, isNotNull, sql } from "drizzle-orm";
+import { eq, ne, and, isNull, sql } from "drizzle-orm";
 import { tournaments, rounds, matches, tournamentPlayers } from "@chess-club/db";
 import { z } from "zod";
+import { resolveClubIdFromRound, resolveClubIdFromTournament } from "../lib/auth/rbac.js";
+import { createNotFoundError, createValidationError } from "../lib/errors.js";
 import { eligiblePlayers, generateSwissPairings } from "../lib/swiss-pairing.js";
+import { incrementPairingCounts } from "../services/pairings.js";
+import { isRatedMatch, lockClubRatings, recomputeClubRatings } from "../services/ratings.js";
 import { updateMatchResult } from "../services/tournaments.js";
 
+const roundStart = z.union([z.iso.date(), z.iso.datetime({ offset: true, local: true })])
+  .refine(value => Number.isFinite(Date.parse(value)));
+
+function roundDates(value = new Date().toISOString()) {
+  // Keep the submitted calendar day even when the start falls on another UTC date.
+  return { startsOn: new Date(value), playedOn: value.slice(0, 10) };
+}
+
 const roundInput = z.object({
-  startsOn: z.string().refine(value => Number.isFinite(Date.parse(value))).optional(),
+  startsOn: roundStart.optional(),
   pairings: z.array(z.object({
     whitePlayerId: z.string().uuid(),
     blackPlayerId: z.string().uuid().nullable()
@@ -24,156 +36,121 @@ export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
     if (!input.success) return reply.status(400).send({ error: "ValidationError", message: "Check the round date and complete every board." });
     const { startsOn, pairings: manual } = input.data;
       
-    // Get tournament details
-    const tournamentResult = await app.db.select({ id: tournaments.id, status: tournaments.status, format: tournaments.format, clubId: tournaments.clubId, pairingMethod: tournaments.pairingMethod, totalRounds: tournaments.totalRounds }).from(tournaments).where(eq(tournaments.id, request.params.id)).limit(1);
+    const tournamentId = request.params.id;
+    const clubId = await resolveClubIdFromTournament(app.db, tournamentId);
+    if (!clubId) throw createNotFoundError("Tournament not found");
 
-    if (tournamentResult.length === 0 || !tournamentResult[0]) {
-        return reply.status(404).send({
-          error: "NotFound",
-          message: "Tournament not found"
-        });
+    const round = await app.db.transaction(async (tx) => {
+      // Late registration can turn a bye into a pending game before the next round.
+      await lockClubRatings(tx, clubId);
+      const [tournament] = await tx.select().from(tournaments)
+        .where(eq(tournaments.id, tournamentId)).for("update");
+      if (!tournament) throw createNotFoundError("Tournament not found");
+      if (tournament.status === "completed") throw createValidationError("Tournament is completed.");
+
+      const [last] = await tx.select({ maxRound: sql`MAX(${rounds.number})`.mapWith(Number) })
+        .from(rounds).where(eq(rounds.tournamentId, tournamentId));
+      const nextRoundNumber = (last?.maxRound || 0) + 1;
+      if (tournament.totalRounds && nextRoundNumber > tournament.totalRounds) {
+        throw createValidationError(`Cannot generate more rounds. Tournament has ${tournament.totalRounds} total rounds.`);
       }
 
-    const tournament = tournamentResult[0];
+      const [incomplete] = await tx.select({ id: matches.id }).from(matches)
+        .innerJoin(rounds, eq(rounds.id, matches.roundId))
+        .where(and(eq(rounds.tournamentId, tournamentId), isNull(matches.result)))
+        .limit(1);
+      if (incomplete) throw createValidationError("Cannot generate new round while previous matches have no results");
 
-    if (tournament.status === "completed") return reply.status(400).send({ error: "ValidationError", message: "Tournament is completed." });
-
-    // Get the last round number
-    const lastRoundResult = await app.db.select({ maxRound: sql`MAX(${rounds.number})`.mapWith(Number) }).from(rounds).where(eq(rounds.tournamentId, request.params.id));
-
-    const nextRoundNumber = (lastRoundResult[0]?.maxRound || 0) + 1;
-
-    // Check if total rounds limit is reached
-    if (tournament.totalRounds && nextRoundNumber > tournament.totalRounds) {
-        return reply.status(400).send({
-          error: "ValidationError",
-          message: `Cannot generate more rounds. Tournament has ${tournament.totalRounds} total rounds.`
-        });
-      }
-
-    // Check if all matches in previous rounds have results
-    const incompleteMatchesResult = await app.db.select({ count: sql`COUNT(*)`.mapWith(Number) }).from(matches)
-      .innerJoin(rounds, eq(rounds.id, matches.roundId))
-      .where(and(eq(rounds.tournamentId, request.params.id), isNull(matches.result)));
-
-    if ((incompleteMatchesResult[0]?.count || 0) > 0) {
-        return reply.status(400).send({
-          error: "ValidationError",
-          message: "Cannot generate new round while previous matches have no results"
-        });
-      }
-
-    let pairings;
-    if (manual) {
-      const roster = await app.db.select({ id: tournamentPlayers.playerId }).from(tournamentPlayers)
-        .where(eligiblePlayers(request.params.id, nextRoundNumber));
-      const available = new Set(roster.map(player => player.id));
-      for (const board of manual) {
-        if (!available.delete(board.whitePlayerId) ||
-            (board.blackPlayerId !== null && !available.delete(board.blackPlayerId))) {
-          return reply.status(400).send({ error: "ValidationError", message: "Choose each eligible tournament player at most once." });
+      let pairings;
+      if (manual) {
+        const roster = await tx.select({ id: tournamentPlayers.playerId }).from(tournamentPlayers)
+          .where(eligiblePlayers(tournamentId, nextRoundNumber));
+        const available = new Set(roster.map(player => player.id));
+        for (const board of manual) {
+          if (!available.delete(board.whitePlayerId) ||
+              (board.blackPlayerId !== null && !available.delete(board.blackPlayerId))) {
+            throw createValidationError("Choose each eligible tournament player at most once.");
+          }
         }
-      }
-      pairings = manual.map((board, index) => ({ ...board, boardNumber: index + 1 }));
-    } else {
-      if (tournament.format === "manual" || tournament.pairingMethod === "manual") {
-        return reply.status(400).send({ error: "ValidationError", message: "Enter the pairings for this round." });
-      }
-      pairings = await generateSwissPairings(app.db, request.params.id, nextRoundNumber, {
-        pairingMethod: tournament.pairingMethod || "seeded_by_rating",
-        roundNumber: nextRoundNumber
-      });
-    }
-
-    if (pairings.length === 0) {
-        return reply.status(400).send({
-          error: "ValidationError",
-          message: "Unable to generate pairings - not enough players or all players dropped out"
+        pairings = manual.map((board, index) => ({ ...board, boardNumber: index + 1 }));
+      } else {
+        if (tournament.format === "manual" || tournament.pairingMethod === "manual") {
+          throw createValidationError("Enter the pairings for this round.");
+        }
+        pairings = await generateSwissPairings(tx, tournamentId, nextRoundNumber, {
+          pairingMethod: tournament.pairingMethod || "seeded_by_rating",
+          roundNumber: nextRoundNumber
         });
       }
+      if (pairings.length === 0) {
+        throw createValidationError("Unable to generate pairings - not enough players or all players dropped out");
+      }
 
-    // Create round with start date (default to NOW() if not provided)
-    const startsOnValue = startsOn ? new Date(startsOn) : new Date();
-    // Preserve the submitted calendar day even when the start falls on another UTC date.
-    const playedOn = manual && startsOn && /^\d{4}-\d{2}-\d{2}T/.test(startsOn)
-      ? startsOn.slice(0, 10)
-      : (manual ? startsOnValue : new Date()).toISOString().slice(0, 10);
-    const roundResult = await app.db.insert(rounds).values({
-      tournamentId: request.params.id,
-      number: nextRoundNumber,
-      status: "scheduled",
-      startsOn: startsOnValue
-    }).returning();
+      const dates = roundDates(startsOn);
+      const [round] = await tx.insert(rounds).values({
+        tournamentId: tournament.id,
+        number: nextRoundNumber,
+        status: "scheduled",
+        startsOn: dates.startsOn
+      }).returning({ id: rounds.id });
+      if (!round) throw new Error("Failed to create round");
 
-    const [round] = roundResult;
-    if (!round) {
-      throw new Error("Failed to create round");
-    }
-    const roundId = round.id;
-
-    // Create matches
-    for (const pairing of pairings) {
-        // For bye matches (blackPlayerId is null), set result to 1 (win) immediately
-        const isBye = pairing.blackPlayerId === null;
-        const result = isBye ? 1 : null;
-
-        await app.db.insert(matches).values({
+      for (const pairing of pairings) {
+        await tx.insert(matches).values({
           clubId: tournament.clubId,
-          tournamentId: request.params.id,
-          roundId: roundId,
+          tournamentId: tournament.id,
+          roundId: round.id,
           whitePlayerId: pairing.whitePlayerId,
           blackPlayerId: pairing.blackPlayerId,
           boardNumber: pairing.boardNumber,
-          playedOn,
-          result: result
+          playedOn: dates.playedOn,
+          result: pairing.blackPlayerId === null ? 1 : null
         });
 
-        // Update color counts (only for real matches, not byes)
-        if (!isBye && pairing.blackPlayerId) {
-          await app.db.update(tournamentPlayers)
-            .set({ whiteCount: sql`${tournamentPlayers.whiteCount} + 1` })
-            .where(and(eq(tournamentPlayers.tournamentId, request.params.id), eq(tournamentPlayers.playerId, pairing.whitePlayerId)));
-
-          await app.db.update(tournamentPlayers)
-            .set({ blackCount: sql`${tournamentPlayers.blackCount} + 1` })
-            .where(and(eq(tournamentPlayers.tournamentId, request.params.id), eq(tournamentPlayers.playerId, pairing.blackPlayerId!)));
+        if (pairing.blackPlayerId !== null) {
+          await incrementPairingCounts(tx, tournament.id, pairing.whitePlayerId, pairing.blackPlayerId);
         }
       }
-
-    return reply.status(201).send({
-        round: {
-          id: roundId,
-          number: nextRoundNumber,
-          matches: pairings
-        }
-      });
-    
+      return { id: round.id, number: nextRoundNumber, matches: pairings };
+    });
+    return reply.status(201).send({ round });
   });
 
   app.put<{ Params: { id: string }; Body: { startsOn: string } }>("/rounds/:id/starts-on", { preHandler: [app.auth.requireRoundClubRole("organizer")] }, async (request, reply) => {
-    const { startsOn } = request.body;
+    const input = roundStart.safeParse(request.body?.startsOn);
+    if (!input.success) {
+      return reply.status(400).send({ error: "ValidationError", message: "startsOn must be a valid date" });
+    }
 
-    if (!startsOn || isNaN(Date.parse(startsOn))) {
-        return reply.status(400).send({
-          error: "ValidationError",
-          message: "startsOn must be a valid date"
+    const { startsOn, playedOn } = roundDates(input.data);
+    const roundId = request.params.id;
+    const clubId = await resolveClubIdFromRound(app.db, roundId);
+    if (!clubId) throw createNotFoundError("Round not found");
+    const round = await app.db.transaction(async (tx) => {
+      await lockClubRatings(tx, clubId);
+      const [tournament] = await tx.select({ status: tournaments.status }).from(tournaments)
+        .innerJoin(rounds, eq(tournaments.id, rounds.tournamentId))
+        .where(eq(rounds.id, roundId))
+        .for("update");
+      if (!tournament) throw createNotFoundError("Round not found");
+      if (tournament.status === "completed") throw createValidationError("Tournament is completed.");
+
+      const [updated] = await tx.update(rounds).set({ startsOn })
+        .where(eq(rounds.id, roundId))
+        .returning({
+          id: rounds.id, tournamentId: rounds.tournamentId, number: rounds.number,
+          status: rounds.status, startsOn: rounds.startsOn
         });
+
+      const changed = await tx.update(matches).set({ playedOn })
+        .where(and(eq(matches.clubId, clubId), eq(matches.roundId, roundId), ne(matches.playedOn, playedOn)))
+        .returning({ rated: isRatedMatch });
+      if (changed.some(({ rated }) => rated)) {
+        await recomputeClubRatings(tx, clubId);
       }
-
-    const result = await app.db.update(rounds)
-      .set({ startsOn: new Date(startsOn) })
-      .where(eq(rounds.id, request.params.id))
-      .returning();
-
-    if (result.length === 0) {
-        return reply.status(404).send({
-          error: "NotFound",
-          message: "Round not found"
-        });
-      }
-
-    return reply.status(200).send({ round: { id: result[0]?.id, tournamentId: result[0]?.tournamentId, number: result[0]?.number, status: result[0]?.status, startsOn: result[0]?.startsOn } });
-    
+      return updated;
+    });
+    return reply.status(200).send({ round });
   });
 
   app.get<{ Params: TournamentParams }>("/tournaments/:id/rounds", { preHandler: [app.auth.requireTournamentClubRole("member")] }, async (request, reply) => {
@@ -208,7 +185,7 @@ export async function registerTournamentRoundsRoutes(app: FastifyInstance) {
       }
 
     // Check if any matches in the round have results (excluding bye matches)
-    const matchesWithResultsResult = await app.db.select({ count: sql`COUNT(*)`.mapWith(Number) }).from(matches).where(and(eq(matches.roundId, request.params.id), isNotNull(matches.result), isNotNull(matches.blackPlayerId)));
+    const matchesWithResultsResult = await app.db.select({ count: sql`COUNT(*)`.mapWith(Number) }).from(matches).where(and(eq(matches.roundId, request.params.id), isRatedMatch));
 
     if ((matchesWithResultsResult[0]?.count || 0) > 0) {
         return reply.status(400).send({

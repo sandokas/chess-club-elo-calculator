@@ -75,17 +75,8 @@ export async function registerPlayerRoutes(app: FastifyInstance): Promise<void> 
         throw createValidationError("displayName is required");
       }
 
-      try {
-        const player = await createPlayer(db, request.params.clubId, displayName);
-        return reply.status(201).send({ player });
-      } catch (error) {
-        if (error instanceof Error) {
-          if (error.message === "Player with this name already exists in this club") {
-            throw createValidationError(error.message);
-          }
-        }
-        throw error;
-      }
+      const player = await createPlayer(db, request.params.clubId, displayName);
+      return reply.status(201).send({ player });
     }
   );
 

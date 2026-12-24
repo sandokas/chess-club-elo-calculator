@@ -108,6 +108,7 @@ export async function getTournamentById(db: Db, tournamentId: string) {
       m.result,
       m.played_on AS "playedOn",
       m.board_number AS "boardNumber",
+      m.round_id AS "roundId",
       r.number AS "roundNumber",
       r.starts_on AS "roundStart"
     FROM matches m

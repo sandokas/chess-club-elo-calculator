@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { localDateTime, nextRoundStart, roundStartWithOffset } from "../../src/lib/date-utils.js";
 
-describe("manual round start", () => {
+describe("round start", () => {
   const tournament = new Date(2026, 10, 29, 15, 0).toISOString();
 
   it("uses the tournament start for round one", () => {
@@ -31,5 +31,12 @@ describe("manual round start", () => {
 
   it("rejects invalid local times", () => {
     expect(() => roundStartWithOffset("2026-02-31T12:00")).toThrow();
+  });
+
+  it("sends the local calendar day and exact instant for automatic pairings", () => {
+    const now = new Date(2026, 6, 10, 0, 15, 44, 123);
+    const sent = roundStartWithOffset(now);
+    expect(sent).toMatch(/^2026-07-10T00:15:44\.123[+-]\d{2}:\d{2}$/);
+    expect(Date.parse(sent)).toBe(now.getTime());
   });
 });

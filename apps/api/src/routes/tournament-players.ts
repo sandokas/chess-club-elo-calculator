@@ -1,218 +1,97 @@
 import type { FastifyInstance } from "fastify";
-import { eq, and, sql, isNull } from "drizzle-orm";
-import { tournaments, players, tournamentPlayers, matches, rounds, playerRatings } from "@chess-club/db";
-import { addPlayerToTournamentSchema, createPlayerInTournamentSchema, updateTournamentPlayerSchema } from "../lib/schemas/tournament-player.js";
+import { eq, and, sql, isNull, desc } from "drizzle-orm";
+import { tournaments, players, tournamentPlayers, matches, rounds, type Db } from "@chess-club/db";
+import {
+  addPlayerToTournamentSchema, createPlayerInTournamentSchema, updateTournamentPlayerSchema,
+  type AddPlayerToTournamentInput, type CreatePlayerInTournamentInput
+} from "../lib/schemas/tournament-player.js";
 import { parseBody } from "../lib/validate.js";
 import { createNotFoundError, createValidationError } from "../lib/errors.js";
-import { ratingConfig } from "@chess-club/config";
-
-const todayAsDateString = () => new Date().toISOString().slice(0, 10);
+import { resolveClubIdFromTournament } from "../lib/auth/rbac.js";
+import { matchRatingAuditValues } from "../lib/ratings/audit.js";
+import { createPlayer } from "../services/players.js";
+import { incrementPairingCounts } from "../services/pairings.js";
+import { lockClubRatings, type DbTransaction } from "../services/ratings.js";
 
 type TournamentParams = {
   id: string;
 };
 
+async function fillFirstRoundBye(tx: DbTransaction, tournamentId: string, roundId: string, playerId: string) {
+  // A bye already has a board and a playing date. Reuse both and remove its automatic win.
+  const [bye] = await tx.select({ id: matches.id, whitePlayerId: matches.whitePlayerId })
+    .from(matches)
+    .where(and(eq(matches.tournamentId, tournamentId), eq(matches.roundId, roundId), isNull(matches.blackPlayerId)))
+    .orderBy(matches.boardNumber, matches.id)
+    .limit(1)
+    .for("update");
+  if (!bye) return;
+
+  await tx.update(matches)
+    .set({ blackPlayerId: playerId, result: null, ...matchRatingAuditValues(null) })
+    .where(eq(matches.id, bye.id));
+  await incrementPairingCounts(tx, tournamentId, bye.whitePlayerId, playerId);
+}
+
+async function registerPlayer(
+  db: Db,
+  tournamentId: string,
+  input: AddPlayerToTournamentInput | CreatePlayerInTournamentInput
+) {
+  const clubId = await resolveClubIdFromTournament(db, tournamentId);
+  if (!clubId) throw createNotFoundError("Tournament not found");
+
+  return db.transaction(async (tx) => {
+    await lockClubRatings(tx, clubId);
+    const [tournament] = await tx.select({ status: tournaments.status })
+      .from(tournaments).where(eq(tournaments.id, tournamentId)).for("update");
+    if (!tournament) throw createNotFoundError("Tournament not found");
+
+    let roundId: string | undefined;
+    if (tournament.status === "active") {
+      // A later round can exist even if round one's status still says scheduled.
+      const [latest] = await tx.select({ id: rounds.id, number: rounds.number, status: rounds.status })
+        .from(rounds).where(eq(rounds.tournamentId, tournamentId))
+        .orderBy(desc(rounds.number)).limit(1);
+      if (latest?.number !== 1 || latest.status === "completed") {
+        throw createValidationError("Can only add players during first round or in draft status");
+      }
+      roundId = latest.id;
+    } else if (tournament.status !== "draft") {
+      throw createValidationError("Can only add players to tournaments in draft status");
+    }
+
+    let playerId: string;
+    if ("playerId" in input) {
+      playerId = input.playerId;
+      const [player] = await tx.select({ clubId: players.clubId }).from(players).where(eq(players.id, playerId));
+      if (!player) throw createNotFoundError("Player not found");
+      if (player.clubId !== clubId) throw createValidationError("Player belongs to a different club");
+    } else {
+      playerId = (await createPlayer(tx, clubId, input.displayName)).id;
+    }
+
+    const [registration] = await tx.insert(tournamentPlayers)
+      .values({ tournamentId, playerId })
+      .onConflictDoNothing()
+      .returning({ tournamentId: tournamentPlayers.tournamentId, playerId: tournamentPlayers.playerId });
+    if (!registration) throw createValidationError("Player already in tournament");
+    if (roundId) await fillFirstRoundBye(tx, tournamentId, roundId, playerId);
+    return registration;
+  });
+}
+
 export async function registerTournamentPlayerRoutes(app: FastifyInstance) {
-  // Add existing player to tournament
-  app.post<{ Params: TournamentParams; Body: { playerId: string } }>("/tournaments/:id/players", { preHandler: [app.auth.requireTournamentClubRole("organizer")] }, async (request, reply) => {
-    const body = parseBody(addPlayerToTournamentSchema, request.body);
-    const { playerId } = body;
-    const tournamentId = request.params.id;
-
-    // Check tournament exists
-    const tournamentResult = await app.db.select({ id: tournaments.id, status: tournaments.status, clubId: tournaments.clubId }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1);
-
-    if (tournamentResult.length === 0) {
-      throw createNotFoundError("Tournament not found");
-    }
-
-    const tournament = tournamentResult[0];
-
-    if (!tournament) {
-      throw createNotFoundError("Tournament not found");
-    }
-
-    let round1Id: string | null = null;
-
-    if (tournament.status !== "draft") {
-      // Allow adding players during first round
-      if (tournament.status === "active") {
-        // Check if round 1 exists and is incomplete
-        const round1Result = await app.db.select({ id: rounds.id, status: rounds.status }).from(rounds).where(and(eq(rounds.tournamentId, tournamentId), eq(rounds.number, 1))).limit(1);
-
-        if (round1Result.length === 0 || !round1Result[0] || round1Result[0].status === "completed") {
-          throw createValidationError("Can only add players during first round or in draft status");
-        }
-        round1Id = round1Result[0]?.id || null;
-      } else {
-        throw createValidationError("Can only add players to tournaments in draft status");
-      }
-    }
-
-    // Check player exists and belongs to the same club
-    const playerResult = await app.db.select({ id: players.id, clubId: players.clubId }).from(players).where(eq(players.id, playerId)).limit(1);
-
-    if (playerResult.length === 0) {
-      throw createNotFoundError("Player not found");
-    }
-
-    const player = playerResult[0];
-
-    if (!player) {
-      throw createNotFoundError("Player not found");
-    }
-
-    if (player.clubId !== tournament.clubId) {
-      throw createValidationError("Player belongs to a different club");
-    }
-
-    // Check if player is already in tournament
-    const existingResult = await app.db.select({ playerId: tournamentPlayers.playerId }).from(tournamentPlayers).where(and(eq(tournamentPlayers.tournamentId, tournamentId), eq(tournamentPlayers.playerId, playerId))).limit(1);
-
-    if (existingResult.length > 0) {
-      throw createValidationError("Player already in tournament");
-    }
-
-    // Add player to tournament
-    const result = await app.db.insert(tournamentPlayers).values({
-      tournamentId: tournamentId,
-      playerId: playerId,
-      whiteCount: 0,
-      blackCount: 0
-    }).returning();
-
-    // If adding during first round, handle pairing
-    if (round1Id !== null) {
-      // Find a bye (player with no match in round 1)
-      const byeResult = await app.db.execute(sql`
-        SELECT tp.player_id
-        FROM tournament_players tp
-        LEFT JOIN matches m ON m.white_player_id = tp.player_id OR m.black_player_id = tp.player_id
-        WHERE tp.tournament_id = ${tournamentId}
-          AND m.round_id = ${round1Id}
-          AND m.id IS NULL
-        LIMIT 1
-      `);
-
-      if (byeResult.rows.length > 0) {
-        // Create match between new player and bye player
-        const maxBoardResult = await app.db.select({ maxBoard: sql`COALESCE(MAX(${matches.boardNumber}), 0)`.mapWith(Number) }).from(matches).where(eq(matches.roundId, round1Id));
-        const nextBoardNumber = (maxBoardResult[0]?.maxBoard || 0) + 1;
-
-        await app.db.insert(matches).values({
-          clubId: tournament.clubId,
-          tournamentId: tournamentId,
-          roundId: round1Id,
-          whitePlayerId: (byeResult.rows[0] as any).player_id,
-          blackPlayerId: playerId,
-          boardNumber: nextBoardNumber,
-          playedOn: todayAsDateString()
-        });
-      }
-    }
-
-    return reply.status(201).send({ tournamentPlayer: { tournamentId: result[0]?.tournamentId, playerId: result[0]?.playerId } });
+  app.post<{ Params: TournamentParams; Body: AddPlayerToTournamentInput }>("/tournaments/:id/players", { preHandler: [app.auth.requireTournamentClubRole("organizer")] }, async (request, reply) => {
+    const input = parseBody(addPlayerToTournamentSchema, request.body);
+    const tournamentPlayer = await registerPlayer(app.db, request.params.id, input);
+    return reply.status(201).send({ tournamentPlayer });
   });
 
-  // Create new player and add to tournament
-  app.post<{ Params: TournamentParams; Body: { displayName: string } }>("/tournaments/:id/players/new", { preHandler: [app.auth.requireTournamentClubRole("organizer")] }, async (request, reply) => {
-    const body = parseBody(createPlayerInTournamentSchema, request.body);
-    const { displayName } = body;
-    const tournamentId = request.params.id;
-
-    // Get tournament details
-    const tournamentResult = await app.db.select({ id: tournaments.id, status: tournaments.status, clubId: tournaments.clubId }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1);
-
-    if (tournamentResult.length === 0) {
-      throw createNotFoundError("Tournament not found");
-    }
-
-    const tournament = tournamentResult[0];
-
-    if (!tournament) {
-      throw createNotFoundError("Tournament not found");
-    }
-
-    let round1Id: string | null = null;
-
-    if (tournament.status !== "draft") {
-      // Allow adding players during first round
-      if (tournament.status === "active") {
-        // Check if round 1 exists and is incomplete
-        const round1Result = await app.db.select({ id: rounds.id, status: rounds.status }).from(rounds).where(and(eq(rounds.tournamentId, tournamentId), eq(rounds.number, 1))).limit(1);
-
-        if (round1Result.length === 0 || !round1Result[0] || round1Result[0].status === "completed") {
-          throw createValidationError("Can only add players during first round or in draft status");
-        }
-        round1Id = round1Result[0]?.id || null;
-      } else {
-        throw createValidationError("Can only add players to tournaments in draft status");
-      }
-    }
-
-    // Create player
-    const playerResult = await app.db.insert(players).values({
-      clubId: tournament.clubId,
-      displayName: displayName.trim(),
-      active: true
-    }).returning();
-
-    const playerId = playerResult[0]?.id;
-    
-    if (!playerId) {
-      throw createNotFoundError("Failed to create player");
-    }
-
-    // Create player ratings using the single rating config source of truth.
-    await app.db.insert(playerRatings).values({
-      playerId: playerId,
-      clubId: tournament.clubId,
-      elo: ratingConfig.defaultElo,
-      glickoRating: ratingConfig.g2DefaultRating,
-      glickoRd: ratingConfig.g2DefaultRd,
-      glickoVol: ratingConfig.g2DefaultVol,
-      gamesPlayed: 0
-    });
-
-    // Add to tournament
-    const tournamentPlayerResult = await app.db.insert(tournamentPlayers).values({
-      tournamentId: tournamentId,
-      playerId: playerId,
-      whiteCount: 0,
-      blackCount: 0
-    }).returning();
-
-    // If adding during first round, handle pairing
-    if (round1Id !== null) {
-      // Find a bye (player with no match in round 1)
-      const byeResult = await app.db.execute(sql`
-        SELECT tp.player_id
-        FROM tournament_players tp
-        LEFT JOIN matches m ON m.white_player_id = tp.player_id OR m.black_player_id = tp.player_id
-        WHERE tp.tournament_id = ${tournamentId}
-          AND m.round_id = ${round1Id}
-          AND m.id IS NULL
-        LIMIT 1
-      `);
-
-      if (byeResult.rows.length > 0) {
-        // Create match between new player and bye player
-        const maxBoardResult = await app.db.select({ maxBoard: sql`COALESCE(MAX(${matches.boardNumber}), 0)`.mapWith(Number) }).from(matches).where(eq(matches.roundId, round1Id));
-        const nextBoardNumber = (maxBoardResult[0]?.maxBoard || 0) + 1;
-
-        await app.db.insert(matches).values({
-          clubId: tournament.clubId,
-          tournamentId: tournamentId,
-          roundId: round1Id,
-          whitePlayerId: (byeResult.rows[0] as any).player_id,
-          blackPlayerId: playerId,
-          boardNumber: nextBoardNumber,
-          playedOn: todayAsDateString()
-        });
-      }
-    }
-
-    return reply.status(201).send({ tournamentPlayer: { tournamentId: tournamentPlayerResult[0]?.tournamentId, playerId: tournamentPlayerResult[0]?.playerId } });
+  app.post<{ Params: TournamentParams; Body: CreatePlayerInTournamentInput }>("/tournaments/:id/players/new", { preHandler: [app.auth.requireTournamentClubRole("organizer")] }, async (request, reply) => {
+    const input = parseBody(createPlayerInTournamentSchema, request.body);
+    const tournamentPlayer = await registerPlayer(app.db, request.params.id, input);
+    return reply.status(201).send({ tournamentPlayer });
   });
 
   // Remove player from tournament

@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { useToast } from "../../hooks/use-toast";
-import { apiBaseUrl } from "../../lib/http.js";
+import { useUpdateRoundStartsOn } from "../../lib/hooks/use-tournaments.js";
 
 const roundStartSchema = z.object({
   startsOn: z.string().min(1, "Start date and time is required"),
@@ -26,7 +26,7 @@ type RoundStartInput = z.infer<typeof roundStartSchema>;
 
 interface EditRoundStartDialogProps {
   roundNumber: number;
-  tournamentId: string;
+  roundId: string;
   currentStart: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -35,13 +35,14 @@ interface EditRoundStartDialogProps {
 
 export function EditRoundStartDialog({
   roundNumber,
-  tournamentId,
+  roundId,
   currentStart,
   open,
   onOpenChange,
   onSaved,
 }: EditRoundStartDialogProps) {
   const { toast } = useToast();
+  const updateStart = useUpdateRoundStartsOn(roundId);
   const form = useForm<RoundStartInput>({
     resolver: zodResolver(roundStartSchema),
     defaultValues: {
@@ -51,22 +52,7 @@ export function EditRoundStartDialog({
 
   const onSubmit = async (data: RoundStartInput) => {
     try {
-      // Get round ID
-      const response = await fetch(`${apiBaseUrl}/tournaments/${tournamentId}/rounds`);
-      if (!response.ok) throw new Error("Failed to fetch rounds");
-      const roundsData = await response.json();
-      const round = roundsData.rounds.find((r: any) => r.number === roundNumber);
-      if (!round) throw new Error("Round not found");
-
-      const updateResponse = await fetch(`${apiBaseUrl}/rounds/${round.id}/starts-on`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startsOn: roundStartWithOffset(data.startsOn) }),
-      });
-      if (!updateResponse.ok) {
-        const errorData = await updateResponse.json().catch(() => ({ message: "Unknown error" }));
-        throw new Error(errorData.message || "Failed to update round start time");
-      }
+      await updateStart.mutateAsync({ startsOn: roundStartWithOffset(data.startsOn) });
       onOpenChange(false);
       onSaved();
     } catch (error) {
@@ -83,9 +69,10 @@ export function EditRoundStartDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Edit Round Start Time</DialogTitle>
+          <DialogTitle>Edit Round {roundNumber} Start</DialogTitle>
           <DialogDescription>
-            Update the start date and time for Round {roundNumber}
+            The date applies to every game in this round. If a rated game changes date,
+            club ratings will be recalculated.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={form.handleSubmit(onSubmit)}>
@@ -114,7 +101,9 @@ export function EditRoundStartDialog({
             >
               Cancel
             </Button>
-            <Button type="submit">Save</Button>
+            <Button type="submit" disabled={form.formState.isSubmitting}>
+              {form.formState.isSubmitting ? "Saving…" : "Save"}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

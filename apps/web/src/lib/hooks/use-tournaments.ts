@@ -153,16 +153,23 @@ export function useCreateTournamentRound(tournamentId: string) {
   });
 }
 
-export function useUpdateRoundStartsOn(roundId: string) {
+function useInvalidateMatchData() {
   const queryClient = useQueryClient();
-  
+  return () => {
+    queryClient.invalidateQueries({ queryKey: ["tournaments"] });
+    queryClient.invalidateQueries({ queryKey: ["rounds"] });
+    queryClient.invalidateQueries({ queryKey: ["clubs"] });
+    queryClient.invalidateQueries({ queryKey: ["players"] });
+  };
+}
+
+export function useUpdateRoundStartsOn(roundId: string) {
+  const invalidateMatchData = useInvalidateMatchData();
+
   return useMutation({
     mutationFn: (data: { startsOn: string }) =>
       putJson<{ round: any }>(`/rounds/${roundId}/starts-on`, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["tournaments"] });
-      queryClient.invalidateQueries({ queryKey: ["rounds"] });
-    },
+    onSuccess: invalidateMatchData,
   });
 }
 
@@ -187,17 +194,12 @@ export function useRoundMatches(roundId: string | undefined) {
 }
 
 export function useUpdateMatchResult(matchId: string) {
-  const queryClient = useQueryClient();
-  
+  const invalidateMatchData = useInvalidateMatchData();
+
   return useMutation({
     mutationFn: (data: { result: number | null }) =>
       putJson<{ match: any }>(`/matches/${matchId}/result`, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["tournaments"] });
-      queryClient.invalidateQueries({ queryKey: ["rounds"] });
-      queryClient.invalidateQueries({ queryKey: ["clubs"] });
-      queryClient.invalidateQueries({ queryKey: ["players"] });
-    },
+    onSuccess: invalidateMatchData,
   });
 }
 

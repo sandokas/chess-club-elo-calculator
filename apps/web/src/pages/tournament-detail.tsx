@@ -48,6 +48,7 @@ interface Match {
   result: number | null;
   playedOn: string;
   boardNumber: number | null;
+  roundId: string | null;
   roundNumber: number | null;
   roundStart: string | null;
 }
@@ -72,7 +73,7 @@ export function TournamentDetailPage() {
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const [selectedRound, setSelectedRound] = useState<number | null>(null);
   const [editRoundStartOpen, setEditRoundStartOpen] = useState(false);
-  const [rounds, setRounds] = useState<any[]>([]);
+  const selectedBoard = state.data?.matches.find(match => match.roundNumber === selectedRound);
   const [victoryView, setVictoryView] = useState<"victory" | "details">("victory");
 
   useEffect(() => {
@@ -86,11 +87,6 @@ export function TournamentDetailPage() {
     loadTournamentDetail(id, controller.signal)
       .then((data) => {
         setState({ status: "ok", data });
-        // Load rounds for status display
-        fetch(`${apiBaseUrl}/tournaments/${id}/rounds`)
-          .then(res => res.json())
-          .then(roundsData => setRounds(roundsData.rounds || []))
-          .catch(err => console.error("Failed to load rounds:", err));
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -112,11 +108,6 @@ export function TournamentDetailPage() {
         .then((data) => {
           setState({ status: "ok", data });
           if (generatedRound !== undefined) setSelectedRound(generatedRound);
-          // Reload rounds
-          fetch(`${apiBaseUrl}/tournaments/${id}/rounds`)
-            .then(res => res.json())
-            .then(roundsData => setRounds(roundsData.rounds || []))
-            .catch(err => console.error("Failed to load rounds:", err));
         })
         .catch((error: unknown) => {
           if (error instanceof DOMException && error.name === "AbortError") {
@@ -592,13 +583,12 @@ export function TournamentDetailPage() {
                         <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-sm text-muted-foreground">
                           <div className="flex items-center gap-2">
                             {(() => {
-                              const roundMatches = state.data.matches.filter((m: Match) => m.roundNumber === selectedRound);
-                              const roundStart = roundMatches[0]?.roundStart;
+                              const roundStart = selectedBoard?.roundStart;
                               if (!roundStart) return 'Start time not set';
                               const date = new Date(roundStart);
                               return `Starts: ${date.toLocaleDateString()} ${date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}`;
                             })()}
-                            {state.data.tournament.status === "active" && (
+                            {state.data.tournament.status === "active" && selectedBoard?.roundId && (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -703,12 +693,12 @@ export function TournamentDetailPage() {
           onGenerated={handleSaved}
         />
       )}
-      {selectedRound !== null && state.status === "ok" && state.data && id && (
+      {editRoundStartOpen && selectedRound !== null && selectedBoard?.roundId && (
         <EditRoundStartDialog
-          key={selectedRound}
+          key={selectedBoard.roundId}
           roundNumber={selectedRound}
-          tournamentId={id}
-          currentStart={state.data.matches.find((m: Match) => m.roundNumber === selectedRound)?.roundStart ?? null}
+          roundId={selectedBoard.roundId}
+          currentStart={selectedBoard.roundStart}
           open={editRoundStartOpen}
           onOpenChange={setEditRoundStartOpen}
           onSaved={handleSaved}
